@@ -95,11 +95,12 @@
   </Applications>
 
   <Extensions>
-    <!-- Lets other devices reach the receiver without a firewall prompt. -->
+    <!-- Lets other devices reach the receiver without a firewall prompt, on every network type:
+         Windows marks new networks (an office Ethernet too) Public. -->
     <desktop2:Extension Category="windows.firewallRules">
       <desktop2:FirewallRules Executable="LocalSendDrop.exe">
-        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" LocalPortMin="53317" LocalPortMax="53339" />
-        <desktop2:Rule Direction="in" IPProtocol="UDP" Profile="domainAndPrivate" LocalPortMin="53317" LocalPortMax="53317" />
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="all" LocalPortMin="53317" LocalPortMax="53339" />
+        <desktop2:Rule Direction="in" IPProtocol="UDP" Profile="all" LocalPortMin="53317" LocalPortMax="53317" />
       </desktop2:FirewallRules>
     </desktop2:Extension>
   </Extensions>

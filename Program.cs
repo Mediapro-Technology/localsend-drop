@@ -106,8 +106,12 @@ static class Program
             Text = "LocalSend Drop — drag files to the top-left corner",
             Visible = true,
         };
-        void Notify(string text, bool error) =>
+        List<string>? publicWarning = null;   // the Public networks the latest balloon named; null if it's another notice
+        void Notify(string text, bool error)
+        {
+            publicWarning = null;
             tray.ShowBalloonTip(3000, "LocalSend Drop", text, error ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        }
 
         using var panel = new DropPanel(id, discovery, Notify);
         using var card = new IncomingCard { CancelReceive = server.CancelCurrent };
@@ -485,16 +489,40 @@ static class Program
         if (Process.GetProcessesByName("localsend_app").Length > 0)
             Notify("LocalSend is also running. Quit it so files come to LocalSend Drop instead.", true);
 
-        // On a Public network Windows blocks everything incoming: say so, once per network change.
-        var publicWarned = false;
+        // Windows marks new networks (an office Ethernet too) Public, where it may block everything
+        // incoming. Name any Public network, once per change, and offer to make it Private.
+        List<string> publicNets = [];
         void CheckNetwork()
         {
-            var isPublic = NetCheck.OnlyPublic();
-            if (isPublic && !publicWarned)
-                Notify("This network is set to Public, so other devices can't send to you. Select here, then set it to Private.", true);
-            publicWarned = isPublic;
+            var now = NetCheck.PublicNames(NetCheck.Connected());
+            now.Sort(StringComparer.Ordinal);   // Windows lists networks in no fixed order
+            if (now.Count > 0 && !now.SequenceEqual(publicNets))
+            {
+                var which = now.Count == 1 ? $"“{now[0]}” is" : $"{string.Join(", ", now.Select(n => $"“{n}”"))} are";
+                Notify($"{which} set to Public, so devices there may not find this PC. If you trust it, select here to make it Private.", true);
+                publicWarning = now;
+            }
+            publicNets = now;
         }
-        tray.BalloonTipClicked += (_, _) => { if (publicWarned) NetCheck.OpenSettings(); };
+        tray.BalloonTipClicked += async (_, _) =>
+        {
+            if (publicWarning is not { } warned) return;
+            publicWarning = null;
+            // The admin step changes every network that is Public now: only go ahead if that's still what the user saw.
+            var now = NetCheck.PublicNames(NetCheck.Connected());
+            now.Sort(StringComparer.Ordinal);
+            if (!now.SequenceEqual(warned)) { publicNets = []; CheckNetwork(); return; }
+            if (await NetCheck.MakePrivateAsync() is { } why)
+            {
+                Notify($"Couldn't make it Private ({why}). Opening Settings.", true);
+                NetCheck.OpenSettings();
+            }
+            else
+            {
+                Notify("Done. Devices on that network can find this PC now.", false);
+                _ = discovery.RefreshAsync();
+            }
+        };
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (_, _) =>
             _ = Task.Delay(3000).ContinueWith(_ => panel.BeginInvoke(CheckNetwork));
         _ = Task.Delay(5000).ContinueWith(_ => panel.BeginInvoke(CheckNetwork));
