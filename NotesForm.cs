@@ -157,7 +157,7 @@ sealed class MessagesView : Drawn
     int _scroll;      // pixels scrolled up from the bottom
     int _contentH;
 
-    // Where each bubble was last painted, so hovering one shows a copy icon beside it.
+    // Where each bubble and its copy button were last painted.
     readonly List<(Note Note, Rectangle Bubble, Rectangle Copy)> _shown = [];
     Note? _hot, _copied;
     bool _copyHot;
@@ -268,15 +268,12 @@ sealed class MessagesView : Drawn
             var b = bubble; b.Offset(0, offset);
             var t = text; t.Offset(0, offset);
             if (b.Bottom < 0 || b.Top > Height) continue;
-            // Copy icon on the open side of the bubble, shown while it's hovered.
+            // Copy button on the open side of the bubble.
             var cs = S(28);
             var copy = new Rectangle(n.FromMe ? b.Left - S(4) - cs : b.Right + S(4), b.Top + (Math.Min(b.Height, S(40)) - cs) / 2, cs, cs);
             _shown.Add((n, b, copy));
-            if (n == _hot || n == _copied)
-            {
-                if (n == _hot && _copyHot) Ui.FillRound(g, Ui.SubtleHover, copy, S(4));
-                Ui.DrawIcon(g, n == _copied ? Ui.GlyphCheck : Ui.GlyphCopy, 10f, copy, n == _copied ? Ui.Success : Ui.TextSecondary);
-            }
+            if (n == _hot && _copyHot) Ui.FillRound(g, Ui.SubtleHover, copy, S(4));
+            Ui.DrawIcon(g, n == _copied ? Ui.GlyphCheck : Ui.GlyphCopy, 10f, copy, n == _copied ? Ui.Success : Ui.TextSecondary);
             if (n.FromMe) Ui.FillRound(g, n.Failed ? Ui.ControlStroke : Ui.Accent, b, S(8));
             else
             {

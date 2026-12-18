@@ -3,6 +3,12 @@
   "blockers": [],
   "recent": [
     {
+      "date": "2026-12-18",
+      "id": "T-021",
+      "title": "Every message in the conversation window shows a copy button",
+      "notes": []
+    },
+    {
       "date": "2026-11-25",
       "id": "T-020",
       "title": "Devices find each other over a Public (office) Ethernet",
@@ -52,12 +58,6 @@
     {
       "date": "2026-11-20",
       "id": "T-012",
-      "notes": []
-    },
-    {
-      "date": "2026-11-20",
-      "id": "T-011",
-      "title": "Going back needs a real push, not a wobble",
       "notes": []
     }
   ],
