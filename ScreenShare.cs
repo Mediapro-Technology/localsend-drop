@@ -247,6 +247,7 @@ sealed class ScreenViewer : Form
     readonly Identity _id;
     readonly CancellationTokenSource _cts = new();
     Image? _frame;
+    Bitmap? _pending;   // the newest decoded frame, waiting for the UI thread; older ones are dropped
     string _status = "Connecting…";
     FormWindowState _before;
     bool _sized;
@@ -294,21 +295,38 @@ sealed class ScreenViewer : Form
                 if (size <= 0 || size > 32 << 20) break;
                 var data = new byte[size];
                 await stream.ReadExactlyAsync(data, _cts.Token);
-                var image = Image.FromStream(new MemoryStream(data));
+                // Decode here, not in OnPaint (Image.FromStream decodes lazily), and keep only the newest
+                // frame: if the window is slow, frames are skipped instead of queueing up without limit.
+                Bitmap image;
+                using (var ms = new MemoryStream(data))
+                using (var decoded = Image.FromStream(ms)) image = new Bitmap(decoded);
                 if (IsDisposed) { image.Dispose(); return; }
-                BeginInvoke(() =>
+                var replaced = Interlocked.Exchange(ref _pending, image);
+                if (replaced != null) { replaced.Dispose(); continue; }   // a callback is already on its way
+                try { BeginInvoke(ShowPending); }
+                catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException)
                 {
-                    var old = _frame;
-                    _frame = image;
-                    old?.Dispose();
-                    if (!_sized) FitTo(image.Size);
-                    Invalidate();
-                });
+                    // No window to show it in (yet, or any more): drop the frame, keep reading.
+                    Interlocked.Exchange(ref _pending, null)?.Dispose();
+                    if (IsDisposed) return;
+                }
+                if (IsDisposed) Interlocked.Exchange(ref _pending, null)?.Dispose();   // closed while we were posting
             }
             Show_($"{_offer.Alias} has stopped sharing");
         }
         catch (OperationCanceledException) { }
         catch (Exception) when (!_cts.IsCancellationRequested) { Show_($"{_offer.Alias} has stopped sharing"); }
+    }
+
+    void ShowPending()
+    {
+        if (Interlocked.Exchange(ref _pending, null) is not { } image) return;
+        if (IsDisposed) { image.Dispose(); return; }
+        var old = _frame;
+        _frame = image;
+        old?.Dispose();
+        if (!_sized) FitTo(image.Size);
+        Invalidate();
     }
 
     void Show_(string status)
@@ -377,6 +395,7 @@ sealed class ScreenViewer : Form
     {
         _cts.Cancel();
         _frame?.Dispose();
+        Interlocked.Exchange(ref _pending, null)?.Dispose();
         base.OnFormClosed(e);
     }
 }

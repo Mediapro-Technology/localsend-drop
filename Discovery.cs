@@ -36,9 +36,18 @@ sealed class Discovery(Identity id) : IDisposable
         {
             while (!_stop.IsCancellationRequested)
             {
-                if (_udp is { } udp) Rejoin(udp, Group, LocalIPv4());
-                await AnnounceAsync();
-                await Task.Delay(TimeSpan.FromMinutes(5), _stop.Token).ConfigureAwait(false);
+                try
+                {
+                    if (_udp is { } udp) Rejoin(udp, Group, LocalIPv4());
+                    await AnnounceAsync();
+                    await Task.Delay(TimeSpan.FromMinutes(5), _stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    Diag.Log($"announce loop: {e}");
+                    try { await Task.Delay(30_000, _stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                }
             }
         });
     }
@@ -80,8 +89,10 @@ sealed class Discovery(Identity id) : IDisposable
                 UdpReceiveResult r;
                 try { r = await udp.ReceiveAsync(_stop.Token); }
                 catch (OperationCanceledException) { return; }
-                catch (SocketException) { continue; } // e.g. ICMP errors surfacing on Windows
-                OnDatagram(r.Buffer, r.RemoteEndPoint.Address);
+                catch (ObjectDisposedException) { return; }
+                catch (SocketException) { await Task.Delay(50).ConfigureAwait(false); continue; } // e.g. ICMP errors surfacing on Windows
+                try { OnDatagram(r.Buffer, r.RemoteEndPoint.Address); }
+                catch (Exception e) when (e is not OutOfMemoryException) { Diag.Log($"datagram from {r.RemoteEndPoint}: {e}"); }
             }
         });
     }

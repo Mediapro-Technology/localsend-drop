@@ -4,6 +4,12 @@
   "recent": [
     {
       "date": "2026-12-18",
+      "id": "T-022",
+      "title": "The app no longer freezes or dies silently",
+      "notes": []
+    },
+    {
+      "date": "2026-12-18",
       "id": "T-021",
       "title": "Every message in the conversation window shows a copy button",
       "notes": []
@@ -53,11 +59,6 @@
     {
       "date": "2026-11-20",
       "id": "T-013",
-      "notes": []
-    },
-    {
-      "date": "2026-11-20",
-      "id": "T-012",
       "notes": []
     }
   ],

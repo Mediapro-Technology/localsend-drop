@@ -431,6 +431,12 @@ sealed class Kvm : IDisposable
 
     void Beat()
     {
+        try { BeatOnce(); }
+        catch (Exception e) { Diag.Log($"heartbeat: {e}"); }   // a timer thread: an escape would end the app
+    }
+
+    void BeatOnce()
+    {
         if (_active is not { } link)
         {
             if (HiddenCursor.IsHidden) _pointer.Writer.TryWrite(() => { if (_active == null) HiddenCursor.Show(); });

@@ -39,6 +39,7 @@ sealed class BeamerWatch : IDisposable
             Paused = now;
             Changed?.Invoke(now);
         }
+        catch (Exception e) when (e is not OutOfMemoryException) { Diag.Log($"beamer watch: {e}"); }
         finally { Interlocked.Exchange(ref _busy, 0); }
     }
 

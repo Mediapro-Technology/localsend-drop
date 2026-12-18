@@ -110,7 +110,7 @@ static class Packaging
         if (!CertificateTrusted())
         {
             if (!mayPrompt) return "needs admin approval";
-            if (TrustCertificate() is { } err) return err;
+            if (await Task.Run(TrustCertificate) is { } err) return err;   // waits for the UAC prompt: not on the UI thread
         }
 
         Directory.CreateDirectory(WorkDir);

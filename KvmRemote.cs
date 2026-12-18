@@ -147,11 +147,15 @@ static class KvmRemote
                 return;
             }
             KvmLog.Write($"{Name} crossed over");
+            // Off() takes Lock itself, and the old session's timer takes its own lock and then Lock: so take
+            // the old session's lock only after letting go of Lock (the other order could deadlock on a reconnect).
+            Session? old;
             lock (Lock)
             {
-                if (_active != null && _active != this) lock (_active) _active.Off();
+                old = _active != this ? _active : null;
                 _active = this;
             }
+            if (old != null) lock (old) old.Off();
             ActiveChanged?.Invoke(true);
             _on = true;
             _back.Arrive(Environment.TickCount64);

@@ -1,13 +1,13 @@
 # STATE — localsend-drop
-Focus: NONE · 3/3 done · all cards done — next: /lean:review, then /lean:grill the next phase
+Focus: NONE · 4/4 done · all cards done — next: /lean:review, then /lean:grill the next phase
 Now: —
 Ready: —
 Recent:
-  - 2026-12-18 T-021 Every message in the conversation window shows a copy button
+  - 2026-12-18 T-022 The app no longer freezes or dies silently
+  - 2026-12-18 T-021 Every message in the conversation window shows a copy button @e188b86
   - 2026-11-25 T-020 Devices find each other over a Public (office) Ethernet
   - 2026-11-25 T-019 Received messages can be selected and copied @94c03cd
   - 2026-11-21 T-018 PCs keep hearing each other after Wi-Fi reconnects @ef8ebaf
-  - 2026-11-21 T-017 Pushing the screen edge crosses over again @363d637 zk:20261121-110434
 Last review: 4e0d91b
 Last security review: 94c03cd (2026-11-25)
 

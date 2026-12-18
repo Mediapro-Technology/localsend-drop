@@ -90,6 +90,13 @@ sealed class IncomingCard : Form
 
     int S(int v) => LogicalToDeviceUnits(v);
 
+    /// <summary>From a background callback: does nothing if the card is gone (BeginInvoke would throw on a pool thread and end the app).</summary>
+    void Post(Action a)
+    {
+        try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { }
+    }
+
     void ThemeMessage()
     {
         // A TextBox can't be see-through, so on Glass it sits in a solid bubble instead.
@@ -304,10 +311,11 @@ sealed class IncomingCard : Form
         Arrange("Accept", "Decline");
         _onPrimary = () => { tcs.TrySetResult(true); Receiving(r); };
         _onSecondary = _onClose = () => { tcs.TrySetResult(false); Hide(); };
-        ct.Register(() => BeginInvoke(() =>
+        ct.Register(() =>
         {
-            if (tcs.TrySetResult(false) && _session == r.SessionId) Hide();
-        }));
+            // Answer first, from any thread; only hiding the card needs the UI thread.
+            if (tcs.TrySetResult(false)) Post(() => { if (_session == r.SessionId) Hide(); });
+        });
         if (Settings.Current.Sound) System.Media.SystemSounds.Asterisk.Play();
         return tcs.Task;
     }
@@ -436,7 +444,7 @@ sealed class IncomingCard : Form
         Arrange("Accept", "Decline");
         _onPrimary = () => { tcs.TrySetResult(true); Hide(); };
         _onSecondary = _onClose = () => { tcs.TrySetResult(false); Hide(); };
-        ct.Register(() => BeginInvoke(() => { if (tcs.TrySetResult(false)) Hide(); }));
+        ct.Register(() => { if (tcs.TrySetResult(false)) Post(Hide); });
         if (Settings.Current.Sound) System.Media.SystemSounds.Asterisk.Play();
         return tcs.Task;
     }

@@ -76,6 +76,7 @@ sealed class InputHook : IDisposable
     nint MouseProc(int code, nint wParam, nint lParam)
     {
         if (code >= 0 && OnMouse is { } on)
+        try
         {
             var started = Stopwatch.GetTimestamp();
             var s = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
@@ -95,12 +96,14 @@ sealed class InputHook : IDisposable
             Track(started);
             if (swallow) return 1;
         }
+        catch (Exception e) { Diag.Log($"mouse hook: {e}"); }   // never let one escape: it would end the app
         return Native.CallNextHookEx(0, code, wParam, lParam);
     }
 
     nint KeyProc(int code, nint wParam, nint lParam)
     {
         if (code >= 0 && OnKey is { } on)
+        try
         {
             var started = Stopwatch.GetTimestamp();
             var s = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
@@ -110,6 +113,7 @@ sealed class InputHook : IDisposable
             Track(started);
             if (swallow) return 1;
         }
+        catch (Exception e) { Diag.Log($"key hook: {e}"); }
         return Native.CallNextHookEx(0, code, wParam, lParam);
     }
 

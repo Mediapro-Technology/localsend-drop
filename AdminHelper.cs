@@ -5,6 +5,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
+using System.Threading.Channels;
 
 namespace LocalSendDrop;
 
@@ -104,11 +105,10 @@ static class AdminHelper
             return 4;
         }
 
-        var write = new object();
-        void Send(byte[] frame)
-        {
-            lock (write) { try { server.Write(frame); } catch (IOException) { } }
-        }
+        // Frames leave through one writer task: the hook thread must never wait on the pipe
+        // (Windows drops a hook that takes about 300 ms), nor the main loop that reads from it.
+        using var outbox = new FrameQueue(server, () => { });
+        void Send(byte[] frame) => outbox.Post(frame);
 
         var remoteActive = false;
         var upHeld = false;
@@ -370,7 +370,7 @@ static class AdminHelper
 sealed class HelperClient : IInputSource, IInjector
 {
     readonly NamedPipeClientStream _pipe;
-    readonly object _write = new();
+    readonly FrameQueue _out;
     readonly CancellationTokenSource _cts = new();
     volatile bool _lost;
 
@@ -387,6 +387,7 @@ sealed class HelperClient : IInputSource, IInjector
     internal HelperClient(NamedPipeClientStream pipe)
     {
         _pipe = pipe;
+        _out = new FrameQueue(pipe, GoneAway);
         _ = Task.Run(async () =>
         {
             try
@@ -394,6 +395,7 @@ sealed class HelperClient : IInputSource, IInjector
                 while (await AdminHelper.ReadFrame(_pipe, _cts.Token) is { } f) AdminHelper.Dispatch(this, f);
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
+            catch (Exception e) { KvmLog.Write($"app: the helper's frames couldn't be read ({e.Message})"); }   // bad data: say so and let go
             GoneAway();
         });
     }
@@ -411,11 +413,7 @@ sealed class HelperClient : IInputSource, IInjector
     bool Send(byte[] frame)
     {
         if (_lost) return false;
-        lock (_write)
-        {
-            try { _pipe.Write(frame); return true; }
-            catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
-        }
+        if (_out.Post(frame)) return true;   // queued: nobody waits on the pipe
         GoneAway();
         return false;
     }
@@ -441,6 +439,7 @@ sealed class HelperClient : IInputSource, IInjector
     {
         _lost = true;
         _cts.Cancel();
+        _out.Dispose();
         try { _pipe.Dispose(); } catch { }
     }
 }
@@ -502,5 +501,59 @@ static class HelperTest
         }
         Console.WriteLine(failures == 0 ? "RESULT: all passed" : $"RESULT: {failures} failed");
         return failures == 0 ? 0 : 1;
+    }
+}
+
+/// <summary>
+/// Outgoing pipe frames, written one at a time by a single task. Callers only enqueue, so a slow or
+/// stuck peer can no longer freeze the UI thread or a hook thread. If the peer stops reading and the
+/// backlog passes a limit, or a write fails, the queue gives up and calls onBroken once.
+/// </summary>
+sealed class FrameQueue : IDisposable
+{
+    const int Limit = 20_000;
+    readonly Channel<byte[]> _channel = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
+    readonly Action _onBroken;
+    int _queued, _broken;
+
+    public FrameQueue(Stream to, Action onBroken)
+    {
+        _onBroken = onBroken;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (var frame in _channel.Reader.ReadAllAsync())
+                {
+                    await to.WriteAsync(frame);
+                    Interlocked.Decrement(ref _queued);
+                }
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { }
+            Break();
+        });
+    }
+
+    /// <summary>False once the queue has given up.</summary>
+    public bool Post(byte[] frame)
+    {
+        if (Volatile.Read(ref _broken) == 1) return false;
+        if (Interlocked.Increment(ref _queued) > Limit) { Break(); return false; }
+        if (_channel.Writer.TryWrite(frame)) return true;
+        Interlocked.Decrement(ref _queued);
+        return false;
+    }
+
+    void Break()
+    {
+        if (Interlocked.Exchange(ref _broken, 1) == 1) return;
+        _channel.Writer.TryComplete();
+        try { _onBroken(); } catch (Exception e) { Diag.Log($"frame queue: {e}"); }
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Exchange(ref _broken, 1);
+        _channel.Writer.TryComplete();
     }
 }

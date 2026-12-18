@@ -78,6 +78,7 @@ static class Program
         Updater.CleanUp();
 
         ApplicationConfiguration.Initialize();
+        Diag.Install();
 
         var settings = Settings.Current;
         if (devBuild) { }
@@ -116,6 +117,7 @@ static class Program
         using var panel = new DropPanel(id, discovery, Notify);
         using var card = new IncomingCard { CancelReceive = server.CancelCurrent };
         _ = card.Handle; // so background threads can BeginInvoke before it's first shown
+        Diag.WatchHangs(card);
 
         server.AskAccept = async (r, ct) =>
         {
@@ -211,9 +213,13 @@ static class Program
         }
         _ = Task.Delay(TimeSpan.FromSeconds(8)).ContinueWith(_ => panel.BeginInvoke(async () =>
         {
-            var first = !Settings.Current.ShellMenuOffered;
-            if (first) { Settings.Current.ShellMenuOffered = true; Settings.Current.Save(); }
-            await InstallPackage(mayPrompt: first);
+            try
+            {
+                var first = !Settings.Current.ShellMenuOffered;
+                if (first) { Settings.Current.ShellMenuOffered = true; Settings.Current.Save(); }
+                await InstallPackage(mayPrompt: first);
+            }
+            catch (Exception e) { Diag.Log($"package install: {e}"); }
         }));
 
         var menu = Ui.Menu();
@@ -492,9 +498,20 @@ static class Program
         // Windows marks new networks (an office Ethernet too) Public, where it may block everything
         // incoming. Name any Public network, once per change, and offer to make it Private.
         List<string> publicNets = [];
-        void CheckNetwork()
+        bool checking = false, again = false;   // an event during a check runs one more check after it, never two at once
+        async void CheckNetwork()
         {
-            var now = NetCheck.PublicNames(NetCheck.Connected());
+            if (checking) { again = true; return; }
+            checking = true;
+            // The Windows network list is a COM service that can be slow: ask it off the UI thread.
+            List<string> now;
+            try { now = NetCheck.PublicNames(await Task.Run(NetCheck.Connected)); }
+            catch (Exception e) { Diag.Log($"network check: {e}"); return; }
+            finally
+            {
+                checking = false;
+                if (again) { again = false; panel.BeginInvoke(CheckNetwork); }
+            }
             now.Sort(StringComparer.Ordinal);   // Windows lists networks in no fixed order
             if (now.Count > 0 && !now.SequenceEqual(publicNets))
             {
@@ -509,7 +526,7 @@ static class Program
             if (publicWarning is not { } warned) return;
             publicWarning = null;
             // The admin step changes every network that is Public now: only go ahead if that's still what the user saw.
-            var now = NetCheck.PublicNames(NetCheck.Connected());
+            var now = NetCheck.PublicNames(await Task.Run(NetCheck.Connected));
             now.Sort(StringComparer.Ordinal);
             if (!now.SequenceEqual(warned)) { publicNets = []; CheckNetwork(); return; }
             if (await NetCheck.MakePrivateAsync() is { } why)
