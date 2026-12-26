@@ -27,9 +27,10 @@ static class Thumbs
     /// <summary>A JPEG data URI of the file's thumbnail, or null if Windows has none.</summary>
     public static string? DataUri(string path)
     {
+        IShellItemImageFactory? factory = null;
         try
         {
-            SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out var factory);
+            SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);
             // SIIGBF_THUMBNAILONLY: no generic file-type icons, only real previews.
             if (factory.GetImage(new Size(Size_, Size_), 0x8 | 0x1, out var hbitmap) != 0) return null;
             try
@@ -46,9 +47,27 @@ static class Thumbs
             finally { DeleteObject(hbitmap); }
         }
         catch { return null; }
+        finally { if (factory != null) Marshal.ReleaseComObject(factory); }
     }
 
     static readonly Dictionary<string, (Image Image, bool Photo)?> _previews = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Queue<string> _order = new();   // insertion order of _previews, oldest first
+    static readonly HashSet<string> _loading = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Under the lock. Drops the oldest finished entries (with or without a picture) down to 200. They
+    /// aren't disposed: the shelf may still be drawing them, and the GC frees them. Loads still running
+    /// stay. One pass over the queue at most, so it always ends.
+    /// </summary>
+    static void Evict()
+    {
+        for (var n = _order.Count; n > 0 && _previews.Count > 200; n--)
+        {
+            var old = _order.Dequeue();
+            if (_loading.Contains(old)) _order.Enqueue(old);
+            else _previews.Remove(old);
+        }
+    }
 
     /// <summary>
     /// A real preview (Photo) or else the file's own icon, for the shelf. Loads in the
@@ -59,7 +78,10 @@ static class Thumbs
         lock (_previews)
         {
             if (_previews.TryGetValue(path, out var cached)) return cached;
+            if (_previews.Count >= 300) Evict();
             _previews[path] = null;
+            _order.Enqueue(path);
+            _loading.Add(path);
         }
         Task.Run(() =>
         {
@@ -68,7 +90,11 @@ static class Thumbs
             (Image, bool)? result = photo != null ? (photo, true) : Shell(path, 0x4, 96) is { } icon ? (icon, false) : null;
             if (result == null && File.Exists(path))
                 try { if (Icon.ExtractAssociatedIcon(path) is { } assoc) result = (assoc.ToBitmap(), false); } catch { }
-            lock (_previews) _previews[path] = result;
+            lock (_previews)
+            {
+                _loading.Remove(path);
+                if (_previews.ContainsKey(path)) _previews[path] = result;
+            }
             if (result != null) ready();
         });
         return null;
@@ -77,9 +103,10 @@ static class Thumbs
     /// <summary>The shell's image for a file, keeping its transparency.</summary>
     static Bitmap? Shell(string path, int flags, int size)
     {
+        IShellItemImageFactory? factory = null;
         try
         {
-            SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out var factory);
+            SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);
             if (factory.GetImage(new Size(size, size), flags, out var hbitmap) != 0) return null;
             try
             {
@@ -102,6 +129,7 @@ static class Thumbs
             finally { DeleteObject(hbitmap); }
         }
         catch { return null; }
+        finally { if (factory != null) Marshal.ReleaseComObject(factory); }
     }
 
     public static Image? FromDataUri(string? uri)

@@ -120,7 +120,7 @@ static class KvmRemote
                     case KvmMsg.Displays or KvmMsg.Sync: KvmSync.OnMessage(fingerprint, m); break;
                     case KvmMsg.DragWant: KvmDrag.OnWant(KvmDrag.ReadToken(m), fingerprint); break;
                     case KvmMsg.DragCancel: KvmDrag.OnCancel(KvmDrag.ReadToken(m)); break;
-                    case KvmMsg.ClipText or KvmMsg.ClipImage: Ui(() => Clip.FromSync(m)); break;
+                    case KvmMsg.ClipText or KvmMsg.ClipImage: Clip.SyncIn(m); break;
                 }
             }
         }
@@ -234,7 +234,7 @@ static class KvmRemote
                     KvmLog.Write($"{Name} went back over the edge");
                     pipe.Send(KvmWire.LeaveAt(leave.Display, leave.Side, fraction));
                     Off();
-                    Ui(() => { if (Clip.ForSync() is { } clip) pipe.Send(clip); });
+                    Clip.SyncOut(clip => pipe.Send(clip));
                     return;
                 }
             }
@@ -336,7 +336,7 @@ static class KvmRemote
             var z = _zones.Length > 0 ? _zones[0] : null;
             pipe.Send(z != null ? KvmWire.LeaveAt(z.Display, z.Side, 0.5) : KvmWire.Fraction(KvmMsg.Leave, 0.5));
             Off();
-            Ui(() => { if (Clip.ForSync() is { } clip) pipe.Send(clip); });   // what was copied here goes home too, as over the edge
+            Clip.SyncOut(clip => pipe.Send(clip));   // what was copied here goes home too, as over the edge
         }
 
         /// <summary>Lets go of everything still held and stops taking input. Caller holds the lock.</summary>

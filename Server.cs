@@ -65,8 +65,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         public readonly List<string> Saved = [];
         public long Received;
         public HttpContext? Current;   // the upload in flight, aborted on cancel
+        /// <summary>Last time anything arrived (TickCount64): a sender that goes quiet is let go.</summary>
+        public long LastActivity = Environment.TickCount64;
         /// <summary>Files being written: where to, and how much has arrived (kept across reconnects).</summary>
         public readonly Dictionary<string, Partial> Partials = [];
+        /// <summary>Cancelled when the session ends, to stop its idle watch.</summary>
+        public readonly CancellationTokenSource Over = new();
         /// <summary>Running while we wait for a dropped sender to reconnect.</summary>
         public CancellationTokenSource? Grace;
     }
@@ -285,6 +289,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             accepted = AskAccept != null && await AskAccept(request, timeout.Token);
         }
         catch (OperationCanceledException) { }
+        catch (Exception e) { Diag.Log($"asking to accept: {e}"); }   // any failure is a no, and frees the slot
 
         if (!accepted || ctx.RequestAborted.IsCancellationRequested)
         {
@@ -293,7 +298,9 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         }
 
         var tokens = files.ToDictionary(f => f.Id, f => (f, Guid.NewGuid().ToString("N")));
-        lock (_lock) _session = new Session { Request = request, Files = tokens };
+        var session = new Session { Request = request, Files = tokens };
+        lock (_lock) _session = session;
+        _ = WatchIdle(session);
         return Results.Json(new
         {
             sessionId = request.SessionId,
@@ -330,6 +337,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             attempt = ++partial.Attempt;
             stale = partial.Writing ? s.Current : null;   // a half-dead earlier connection
             s.Current = ctx;
+            s.LastActivity = Environment.TickCount64;
             s.Grace?.Cancel();
             s.Grace = null;
         }
@@ -364,7 +372,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
                 {
                     await fs.WriteAsync(buf.AsMemory(0, n), ctx.RequestAborted);
                     long received;
-                    lock (_lock) { partial.Written += n; received = s.Received += n; }
+                    lock (_lock) { partial.Written += n; received = s.Received += n; s.LastActivity = Environment.TickCount64; }
                     if (TestDropAt > 0 && partial.Written > TestDropAt && Interlocked.Exchange(ref _testDropped, 1) == 0) ctx.Abort();
                     if (received - lastReport > 256 * 1024)
                     {
@@ -406,11 +414,13 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         lock (_lock)
         {
             partial.Writing = false;
+            if (s.Current == ctx) s.Current = null;   // finished: the next file may never come
+            s.LastActivity = Environment.TickCount64;
             s.Partials.Remove(fileId!);
             s.Done.Add(fileId!);
             s.Saved.Add(partial.Target);
             all = s.Done.Count == s.Files.Count;
-            if (all && _session == s) _session = null;
+            if (all && _session == s) { _session = null; s.Over.Cancel(); }
         }
         Progress?.Invoke(sessionId, s.Received, s.Request.TotalSize);
         if (all)
@@ -466,9 +476,41 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         return Results.Ok();
     }
 
+    /// <summary>Accepted, then the sender went quiet: end it (End aborts any open upload),
+    /// or this PC stays "busy" and refuses everyone until it restarts.</summary>
+    async Task WatchIdle(Session s)
+    {
+        while (true)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(15), s.Over.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            try
+            {
+                bool idle;
+                lock (_lock)
+                {
+                    if (_session != s) return;
+                    idle = IsIdle(s.Current != null, s.Grace != null, s.LastActivity, Environment.TickCount64);
+                }
+                if (idle) { End(s, "The sender stopped sending"); return; }
+            }
+            catch (Exception e) { Diag.Log($"idle watch: {e}"); return; }
+        }
+    }
+
+    internal const long IdleLimitMs = 180_000, StallLimitMs = 300_000;
+
+    /// <summary>
+    /// Not waiting for a reconnect, and nothing arrived for 3 minutes (no upload open) or 5 minutes
+    /// (an upload open but silent: a connection that died without telling anyone).
+    /// </summary>
+    internal static bool IsIdle(bool uploading, bool reconnecting, long lastActivity, long now) =>
+        !reconnecting && now - lastActivity > (uploading ? StallLimitMs : IdleLimitMs);
+
     void End(Session s, string reason)
     {
         lock (_lock) { if (_session == s) _session = null; else return; }
+        s.Over.Cancel();
         s.Grace?.Cancel();
         try { s.Current?.Abort(); } catch { }
         // Partial files are useless once the transfer is over.

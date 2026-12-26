@@ -9,6 +9,25 @@ static class Program
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "LocalSendDrop";
 
+    /// <summary>
+    /// Runs on the UI thread and hands back the result without making the caller's thread wait there
+    /// (Control.Invoke from a server thread piled every request up behind a busy window).
+    /// </summary>
+    static Task<T> OnUi<T>(Control c, Func<T> f)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            c.BeginInvoke(() =>
+            {
+                try { tcs.SetResult(f()); }
+                catch (Exception e) { tcs.SetException(e); }
+            });
+        }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { tcs.SetException(e); }   // window gone
+        return tcs.Task;
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -146,17 +165,17 @@ static class Program
             if (r.SenderCreature is { } colour)
             {
                 var who = panel.Find(r.SenderFingerprint) is { } sender ? DropPanel.DisplayName(sender) : r.SenderAlias;
-                panel.Invoke(() => Visitor.Play(colour, who, food));
+                await OnUi(panel, () => { if (!ct.IsCancellationRequested) Visitor.Play(colour, who, food); return true; }).WaitAsync(ct);
                 await Task.Delay(1500, ct);
             }
-            else if (panel.Invoke(() => panel.Arrive(food))) await Task.Delay(900, ct);
+            else if (await OnUi(panel, () => !ct.IsCancellationRequested && panel.Arrive(food)).WaitAsync(ct)) await Task.Delay(900, ct);
             var trusted = r.SenderFingerprint.Length > 0 && s.Trusted.Contains(r.SenderFingerprint);
             if (s.ReceiveMode == "all" || (s.ReceiveMode == "known" && trusted))
             {
                 card.BeginInvoke(() => card.Receiving(r));
                 return true;
             }
-            var ok = await card.Invoke(() => card.Ask(r, ct));
+            var ok = await await OnUi(card, () => ct.IsCancellationRequested ? Task.FromResult(false) : card.Ask(r, ct)).WaitAsync(ct);
             if (ok && !trusted && r.SenderFingerprint.Length > 0)
                 card.BeginInvoke(() => { s.Trusted.Add(r.SenderFingerprint); s.Save(); });
             return ok;

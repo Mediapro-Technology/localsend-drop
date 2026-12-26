@@ -66,11 +66,55 @@ static class Clip
 
     static uint _synced;
 
+    // The clipboard is shared with every app: one that holds it open, or is slow to hand over what it
+    // copied, used to freeze our window. Sync work runs on its own STA thread instead. Only the newest
+    // request each way matters, so a stuck clipboard leaves at most one of each waiting, never a backlog.
+    static byte[]? _in;                 // what the other PC copied last, not yet applied
+    static readonly System.Collections.Concurrent.ConcurrentQueue<Action<byte[]>> _out = new();   // links waiting for our clipboard
+    static readonly AutoResetEvent _wake = new(false);
+
+    static Clip()
+    {
+        var t = new Thread(() =>
+        {
+            while (true)
+            {
+                _wake.WaitOne();
+                if (Interlocked.Exchange(ref _in, null) is { } m)
+                    try { FromSync(m); } catch (Exception e) { Diag.Log($"clipboard sync in: {e}"); }
+                if (!_out.IsEmpty)
+                {
+                    // Read the clipboard once and hand it to every link that asked since.
+                    List<Action<byte[]>> to = [];
+                    while (_out.TryDequeue(out var s)) to.Add(s);
+                    byte[]? o = null;
+                    try { o = ForSync(); } catch (Exception e) { Diag.Log($"clipboard sync out: {e}"); }
+                    if (o != null)
+                        foreach (var send in to)
+                            try { send(o); } catch (Exception e) { Diag.Log($"clipboard sync out: {e}"); }
+                }
+            }
+        }) { IsBackground = true, Name = "Clipboard sync" };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+
+    /// <summary>Sends what was copied here, if it changed, through <paramref name="send"/>. Returns at once.</summary>
+    public static void SyncOut(Action<byte[]> send)
+    {
+        _out.Enqueue(send);
+        while (_out.Count > 16) _out.TryDequeue(out _);   // a stuck clipboard can't grow it: the oldest go
+        _wake.Set();
+    }
+
+    /// <summary>Puts what the other PC copied on this clipboard (replacing one not yet applied). Returns at once.</summary>
+    public static void SyncIn(byte[] m) { Volatile.Write(ref _in, m); _wake.Set(); }
+
     /// <summary>
-    /// UI thread. The clipboard as a crossing message, if it changed since we last
+    /// Clipboard thread. The clipboard as a crossing message, if it changed since we last
     /// sent or received one. Text and images; files stay behind.
     /// </summary>
-    public static byte[]? ForSync()
+    internal static byte[]? ForSync()
     {
         var seq = GetClipboardSequenceNumber();
         if (seq == _synced) return null;
@@ -92,12 +136,16 @@ static class Clip
                 }
             }
         }
-        catch (ExternalException) { }
+        catch (Exception e)
+        {
+            _synced = 0;   // couldn't read it (another app has it open, or a bad image): try again next time
+            if (e is not ExternalException) Diag.Log($"clipboard read: {e.Message}");
+        }
         return null;
     }
 
-    /// <summary>UI thread. Puts what the other PC copied on this clipboard.</summary>
-    public static void FromSync(byte[] m)
+    /// <summary>Clipboard thread. Puts what the other PC copied on this clipboard.</summary>
+    internal static void FromSync(byte[] m)
     {
         try
         {
@@ -110,7 +158,10 @@ static class Clip
             }
             _synced = GetClipboardSequenceNumber();   // don't send it straight back
         }
-        catch (Exception e) when (e is ExternalException or ArgumentException) { }
+        catch (Exception e) when (e is ExternalException or ArgumentException)
+        {
+            Diag.Log($"clipboard: couldn't put what the other PC copied here ({e.Message})");
+        }
     }
 
     /// <summary>Captures are only needed until they're sent; keep a day's worth.</summary>

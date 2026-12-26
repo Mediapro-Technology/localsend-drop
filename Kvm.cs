@@ -346,7 +346,7 @@ sealed class Kvm : IDisposable
                 KvmLog.Write("an admin window kept the keyboard focus");
                 _notify("An administrator window here has the keyboard, so keys may stay on this PC. Click away from it first, or turn on Control administrator windows in Settings.", true);
             }
-            if (Clip.ForSync() is { } clip) link.Send(clip);
+            Clip.SyncOut(clip => link.Send(clip));
         });
     }
 
@@ -424,7 +424,7 @@ sealed class Kvm : IDisposable
                 Release(BackPoint(), $"Sharing is paused on {link.Name}: Beamer is running there.", "they're paused");
                 break;
             case KvmMsg.ClipText or KvmMsg.ClipImage:
-                _ui(() => Clip.FromSync(m));
+                Clip.SyncIn(m);
                 break;
         }
     }
