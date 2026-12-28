@@ -107,7 +107,7 @@ static class Diag
         {
             using var p = Process.GetProcessById(int.Parse(pid));
             int error;
-            using (var file = File.Create(path))
+            using (var file = new FileStream(path, FileMode.CreateNew))   // never over a file that is there
             {
                 // MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory: small, keeps every thread's stack.
                 if (MiniDumpWriteDump(p.Handle, (uint)p.Id, file.SafeFileHandle.DangerousGetHandle(), 0x1000 | 0x40, 0, 0, 0)) return 0;

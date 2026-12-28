@@ -43,6 +43,21 @@ public class DiagTests
     }
 
     [Fact]
+    public void A_dump_never_writes_over_a_file()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "someone's work");
+            using var p = System.Diagnostics.Process.Start(App, ["--dump", Environment.ProcessId.ToString(), file]);
+            Assert.True(p.WaitForExit(20_000));
+            Assert.NotEqual(0, p.ExitCode);
+            Assert.Equal("someone's work", File.ReadAllText(file));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void A_hang_dump_is_a_real_memory_dump_and_only_the_newest_are_kept()
     {
         var dir = Path.Combine(Path.GetTempPath(), "lsd-diag-" + Guid.NewGuid().ToString("N")[..8]);
