@@ -73,6 +73,9 @@ static class LsHttp
         return new SocketsHttpHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(5),
+            // Devices on this network: never through Windows' proxy, or on to wherever an answer points.
+            UseProxy = false,
+            AllowAutoRedirect = false,
             SslOptions = new SslClientAuthenticationOptions
             {
                 ClientCertificates = new X509CertificateCollection { id.Certificate },
