@@ -1,13 +1,13 @@
 # STATE — localsend-drop
-Focus: All cards · 31/31 done · all cards done — next: /lean:review, then /lean:grill the next phase
+Focus: All cards · 32/32 done · all cards done — next: /lean:review, then /lean:grill the next phase
 Now: —
 Ready: —
 Recent:
-  - 2026-12-28 T-032 Third-party notices ship with the app
+  - 2026-12-28 T-033 A broken request never leaves this PC busy
+  - 2026-12-28 T-032 Third-party notices ship with the app @b6ef58f
   - 2026-12-28 T-031 Requests have a size limit @edb82e4
   - 2026-12-28 T-030 Local transfers ignore the Windows proxy @2b7b390
   - 2026-12-28 T-029 Long text really arrives, and nothing is called delivered that was not @29b2e82
-  - 2026-12-28 T-028 Stricter device discovery @b0f84e4
 Last review: 4e0d91b
 Last security review: 7f81c65 (2026-12-28)
 

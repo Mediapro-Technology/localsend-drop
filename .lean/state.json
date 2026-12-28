@@ -4,6 +4,12 @@
   "recent": [
     {
       "date": "2026-12-28",
+      "id": "T-033",
+      "title": "A broken request never leaves this PC busy",
+      "notes": []
+    },
+    {
+      "date": "2026-12-28",
       "id": "T-032",
       "title": "Third-party notices ship with the app",
       "notes": []
@@ -54,12 +60,6 @@
       "date": "2026-12-28",
       "id": "T-024",
       "title": "Every window opens whole, at one scale, inside its screen",
-      "notes": []
-    },
-    {
-      "date": "2026-12-18",
-      "id": "T-022",
-      "title": "The app no longer freezes or dies silently",
       "notes": []
     }
   ],

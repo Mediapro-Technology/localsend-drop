@@ -72,6 +72,32 @@ public class SizeLimitTests
         Assert.False(server.Busy);
     }
 
+    [Theory, InlineData("9223372036854775807"), InlineData("-5")]
+    public async Task ImpossibleSizes_AreRefused_AndLeaveThePcFree(string size)
+    {
+        var (server, d) = await Net.Start(Net.Someone("me"));
+        await using var _ = server;
+        using var __ = d;
+        server.AskAccept = (r, _) => Task.FromResult(r.TotalSize < 0);   // the card adds the sizes up
+        using var c = Net.Stranger();
+        var file = $$"""{"fileName":"a","size":{{size}}}""";
+        var resp = await c.PostAsync($"https://127.0.0.1:{server.Port}/api/localsend/v2/prepare-upload", Net.Json($$"""{"info":{"alias":"x"},"files":{"a":{{file}},"b":{{file}} } }"""));
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        Assert.False(server.Busy);
+    }
+
+    [Fact]
+    public async Task WhenAskingFails_ThePcIsFreeAgain()
+    {
+        var (server, d) = await Net.Start(Net.Someone("me"));
+        await using var _ = server;
+        using var __ = d;
+        server.AskAccept = (_, _) => throw new InvalidOperationException("the card is gone");
+        using var c = Net.Stranger();
+        await c.PostAsync($"https://127.0.0.1:{server.Port}/api/localsend/v2/prepare-upload", Net.Json(Net.Offer("x")));
+        Assert.False(server.Busy);
+    }
+
     [Theory, InlineData(500_000, HttpStatusCode.NoContent, 1), InlineData(2_000_000, HttpStatusCode.RequestEntityTooLarge, 0)]
     public async Task AMessage_HasALimit(int length, HttpStatusCode status, int shown)
     {

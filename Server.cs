@@ -37,6 +37,8 @@ static class Limits
 {
     public const int SmallBody = 64 * 1024, TransferList = 64 << 20;
     public const int Message = 1 << 20, Thumbnail = 100_000, Thumbnails = 8;
+    public const int Files = 200_000;
+    public const long TotalSize = 1L << 50;   // a petabyte
     public const int ConnectionsPerDevice = 64, Connections = 512, StreamsPerConnection = 8;
     static readonly TimeSpan BodyTime = TimeSpan.FromSeconds(60);
 
@@ -361,6 +363,10 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         // Only a message uses the preview.
         if (files.Count > 1) files = [.. files.Select(f => f with { Preview = null })];
         if (files.Count == 0) return Results.BadRequest();
+        if (files.Count > Limits.Files) return Results.StatusCode(413);
+        var left = Limits.TotalSize;
+        foreach (var f in files)
+            if (f.Size < 0 || (left -= Math.Min(f.Size, Limits.TotalSize)) < 0) return Results.BadRequest();
         // Files for a drag from a paired PC: only the PC we're expecting them from, proven by its certificate.
         string? kvmDrop = null, saveRoot = null;
         if (hasInfo && info.Str("kvmDrop") is { Length: > 0 } dropToken)
@@ -404,12 +410,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             accepted = AskAccept != null && await AskAccept(request, timeout.Token);
         }
         catch (OperationCanceledException) { }
-
-        if (!accepted || ctx.RequestAborted.IsCancellationRequested)
+        finally
         {
-            lock (_lock) _session = null;
-            return Results.StatusCode(403);
+            accepted &= !ctx.RequestAborted.IsCancellationRequested;
+            if (!accepted) lock (_lock) _session = null;
         }
+        if (!accepted) return Results.StatusCode(403);
 
         var tokens = files.ToDictionary(f => f.Id, f => (f, Guid.NewGuid().ToString("N")));
         lock (_lock) _session = new Session { Request = request, Files = tokens };
