@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace LocalSendDrop;
 
 /// <summary>Settings, laid out like the Windows 11 Settings app: sections of cards.</summary>
-sealed class SettingsForm : Form
+sealed class SettingsForm : ScaledForm
 {
     static readonly (string Key, string Title, string Sub)[] Modes =
     [
@@ -302,25 +302,30 @@ sealed class SettingsForm : Form
         finally { _reflecting = false; }
     }
 
-    int S(int v) => LogicalToDeviceUnits(v);
-    const int W = 680, HeaderH = 84, FooterH = 80;
+    const int W = 680, MinW = 560, MaxH = 820, MinH = 380, HeaderH = 84, FooterH = 80;
 
-    protected override void OnLoad(EventArgs e)
+    /// <summary>A dialog-sized window, like Windows' own, as far as the screen has room; the rest scrolls.</summary>
+    protected override Size Wanted(Size room)
     {
-        base.OnLoad(e);
-        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-        int w = S(W), pad = S(32);
-        _scroll.SetBounds(pad - S(4), S(HeaderH), w - 2 * pad + S(8), 10);
-        var content = _scroll.LayoutCards();
-        // A dialog-sized window, like Windows' own; the rest scrolls.
-        var h = Math.Min(S(HeaderH) + content + S(FooterH), Math.Min(S(820), wa.Height - S(48)));
-        ClientSize = new Size(w, h);
-        _scroll.Height = h - S(HeaderH) - S(FooterH);
+        var w = Math.Max(S(MinW), Math.Min(S(W), room.Width));
+        _scroll.Width = w - 2 * S(32) + S(8);
+        var h = S(HeaderH) + _scroll.LayoutCards() + S(FooterH);
+        return new(w, Math.Max(S(MinH), Math.Min(Math.Min(h, S(MaxH)), room.Height)));
+    }
+
+    protected override void LayOut()
+    {
+        int w = ClientSize.Width, h = ClientSize.Height, pad = S(32);
+        _scroll.SetBounds(pad - S(4), S(HeaderH), w - 2 * pad + S(8), h - S(HeaderH) - S(FooterH));
         _scroll.LayoutCards();
         _save.SetBounds(w - pad - S(120), h - S(FooterH) + S(24), S(120), S(32));
         _cancel.SetBounds(w - pad - S(248), h - S(FooterH) + S(24), S(120), S(32));
         _close = new Rectangle(w - S(52), S(16), S(36), S(36));
-        Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
         Effects.Show(this, S(10));
     }
 
@@ -348,9 +353,9 @@ sealed class SettingsForm : Form
         var g = e.Graphics;
         g.Clear(Ui.Base);
         int pad = S(32), w = ClientSize.Width, h = ClientSize.Height;
-        Ui.DrawText(g, "Settings", Ui.Title, new Rectangle(pad, S(24), S(300), S(40)), Ui.Text);
+        Ui.DrawText(g, "Settings", Ui.Title(Dpi), new Rectangle(pad, S(24), S(300), S(40)), Ui.Text);
         if (_closeHot) Ui.FillRound(g, Ui.SubtleHover, _close, S(4));
-        Ui.DrawIcon(g, Ui.GlyphClose, 10f, _close, Ui.Text);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphClose, 10f, _close, Ui.Text);
 
         var fy = h - S(FooterH);
         using (var line = new Pen(Ui.Divider)) g.DrawLine(line, 0, fy, w, fy);
@@ -407,7 +412,7 @@ sealed class ScrollPanel : Panel, IMessageFilter
     readonly List<Control> _items = [];
     readonly ScrollThumb _thumb;
     readonly System.Windows.Forms.Timer _hover = new() { Interval = 120 };
-    int _offset, _content;
+    int _offset, _content, _dpi;
 
     public ScrollPanel()
     {
@@ -440,7 +445,10 @@ sealed class ScrollPanel : Panel, IMessageFilter
     /// <summary>Stacks the items (4 px between cards, like Windows Settings); returns the content height.</summary>
     public int LayoutCards()
     {
-        int S(int v) => LogicalToDeviceUnits(v);
+        var dpi = Ui.DpiOf(this);
+        int S(int v) => WindowFit.Scale(v, dpi);
+        if (_dpi > 0 && _dpi != dpi) _offset = (int)((long)_offset * dpi / _dpi);   // the same card stays at the top
+        _dpi = dpi;
         var w = ClientSize.Width - S(8) - S(8);   // room on the right for the thin scrollbar
         var y = 0;
         foreach (var c in _items)
@@ -452,6 +460,7 @@ sealed class ScrollPanel : Panel, IMessageFilter
             y += h + (c is Card ? S(4) : 0);
         }
         _content = y + S(8);
+        ScrollTo(_offset);   // no further than the end, if there is less to scroll now
         _thumb.Place();
         return _content;
     }
@@ -485,7 +494,7 @@ sealed class ScrollPanel : Panel, IMessageFilter
         if (m.Msg != WM_MOUSEWHEEL || !Visible || !IsHandleCreated) return false;
         if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) return false;
         var delta = (short)((long)m.WParam >> 16);
-        ScrollTo(_offset - delta * LogicalToDeviceUnits(48) / 120);
+        ScrollTo(_offset - delta * WindowFit.Scale(48, Ui.DpiOf(this)) / 120);
         return true;
     }
 
@@ -574,7 +583,7 @@ sealed class SectionHeader : Drawn
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.Clear(Ui.Base);
-        Ui.DrawText(e.Graphics, Text, Ui.BodyStrong, new Rectangle(S(2), S(12), Width, S(24)), Ui.Text);
+        Ui.DrawText(e.Graphics, Text, Ui.BodyStrong(Dpi), new Rectangle(S(2), S(12), Width, S(24)), Ui.Text);
     }
 }
 
@@ -599,15 +608,31 @@ sealed class Card : Drawn
         foreach (var c in _below) Controls.Add(c);
     }
 
-    public string? Description { get => _description; set { _description = value; _error = false; Invalidate(); } }
+    public string? Description
+    {
+        get => _description;
+        set
+        {
+            _description = value;
+            _error = false;
+            if (IsHandleCreated && Parent is ScrollPanel list) list.LayoutCards();   // it may need another line
+            Invalidate();
+        }
+    }
     public bool Error { get => _error; set { _error = value; Invalidate(); } }
     public override Color BackFill => Ui.Card;
 
-    int HeaderHeight => S(_description == null ? 48 : 68);
+    const TextFormatFlags Wrap = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+    int _descriptionH;   // it wraps, so nothing of it is cut off; a folder stays on one line, shortened in the middle
+
+    int HeaderHeight => _description == null ? S(48) : S(50) + Math.Max(S(18), _descriptionH);
+    int TextWidth(int width) => width - S(32) - (_right != null ? S(_rightWidth) + S(16) : 0);
 
     /// <summary>Lays out children for the given width and returns the card's height.</summary>
     public int Measure(int width)
     {
+        _descriptionH = _description == null || Path.IsPathRooted(_description) ? 0
+            : TextRenderer.MeasureText(_description, Ui.Caption(Dpi), new Size(TextWidth(width), int.MaxValue), Wrap).Height;
         var y = HeaderHeight;
         if (_right != null)
             _right.SetBounds(width - S(16) - S(_rightWidth), (HeaderHeight - S(32)) / 2, S(_rightWidth), S(32));
@@ -627,14 +652,18 @@ sealed class Card : Drawn
         var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
         Ui.FillRound(g, Ui.Card, r, S(4));
         Ui.StrokeRound(g, Ui.CardStroke, r, S(4));
-        var textW = Width - S(32) - (_right != null ? S(_rightWidth) + S(16) : 0);
+        var textW = TextWidth(Width);
         if (_description == null)
-            Ui.DrawText(g, _title, Ui.Body, new Rectangle(S(16), 0, textW, HeaderHeight), Ui.Text);
+            Ui.DrawText(g, _title, Ui.Body(Dpi), new Rectangle(S(16), 0, textW, HeaderHeight), Ui.Text);
         else
         {
-            Ui.DrawText(g, _title, Ui.Body, new Rectangle(S(16), S(14), textW, S(20)), Ui.Text);
-            Ui.DrawText(g, _description, Ui.Caption, new Rectangle(S(16), S(35), textW, S(18)), _error ? Ui.Error : Ui.TextSecondary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.PathEllipsis);
+            Ui.DrawText(g, _title, Ui.Body(Dpi), new Rectangle(S(16), S(14), textW, S(20)), Ui.Text);
+            var color = _error ? Ui.Error : Ui.TextSecondary;
+            if (_descriptionH > S(18))
+                Ui.DrawWrapped(g, _description, Ui.Caption(Dpi), new Rectangle(S(16), S(36), textW, _descriptionH), color, Wrap);
+            else
+                Ui.DrawText(g, _description, Ui.Caption(Dpi), new Rectangle(S(16), S(35), textW, S(18)), color,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.PathEllipsis);
         }
     }
 }
@@ -647,7 +676,8 @@ sealed class TextField : Drawn
 
     public TextField()
     {
-        _box.Font = Ui.Body;
+        SetFont();
+        _box.HandleCreated += (_, _) => SetFont();   // Windows Forms scales a font itself when the box comes to life on another scale
         _box.GotFocus += (_, _) => Invalidate();
         _box.LostFocus += (_, _) => { Invalidate(); Committed?.Invoke(); };
         _box.KeyDown += (_, e) =>
@@ -660,8 +690,11 @@ sealed class TextField : Drawn
         Controls.Add(_box);
         Cursor = Cursors.IBeam;
         Recolor();
-        Ui.OnChange(this, Recolor);
+        Ui.OnChange(this, () => { Recolor(); ScaleChanged(); });
     }
+
+    void SetFont() => _box.Font = Ui.Body(Dpi);
+    public override void ScaleChanged() { SetFont(); PerformLayout(); base.ScaleChanged(); }
 
     void Recolor()
     {
@@ -743,8 +776,8 @@ sealed class RadioRow : Drawn
             g.DrawEllipse(pen, dot);
         }
         var x = dot.Right + S(12);
-        Ui.DrawText(g, _title, Ui.Body, new Rectangle(x, S(4), Width - x, S(22)), Ui.Text);
-        Ui.DrawText(g, _sub, Ui.Caption, new Rectangle(x, S(25), Width - x, S(18)), Ui.TextSecondary);
+        Ui.DrawText(g, _title, Ui.Body(Dpi), new Rectangle(x, S(4), Width - x, S(22)), Ui.Text);
+        Ui.DrawText(g, _sub, Ui.Caption(Dpi), new Rectangle(x, S(25), Width - x, S(18)), Ui.TextSecondary);
         FocusRect(g, new Rectangle(0, 0, Width, Height - S(4)), 4 * Scale_);
     }
 }
@@ -774,7 +807,7 @@ sealed class ToggleSwitch : Drawn
         var g = e.Graphics;
         PaintBack(g);
         var track = new RectangleF(Width - S(40) - 0.5f, (Height - S(20)) / 2f, S(40), S(20));
-        Ui.DrawText(g, _checked ? "On" : "Off", Ui.Body, new Rectangle(0, 0, (int)track.Left - S(12), Height), Ui.Text,
+        Ui.DrawText(g, _checked ? "On" : "Off", Ui.Body(Dpi), new Rectangle(0, 0, (int)track.Left - S(12), Height), Ui.Text,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         var knob = S(Hot ? 14 : 12);
         if (_checked)
@@ -815,7 +848,8 @@ sealed class CornerPicker : Drawn
 
     public CornerPicker() => Cursor = Cursors.Hand;
 
-    string Selected => _monitor ?? Screen.PrimaryScreen!.DeviceName;
+    /// <summary>The monitor the drop zone is on now: the main one while the chosen one is unplugged.</summary>
+    string Selected => Screen.AllScreens.Any(s => s.DeviceName == _monitor) ? _monitor! : Screen.PrimaryScreen!.DeviceName;
 
     void LayoutBoxes()
     {
@@ -850,6 +884,7 @@ sealed class CornerPicker : Drawn
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); LayoutBoxes(); }
+    public override void ScaleChanged() { LayoutBoxes(); base.ScaleChanged(); }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -881,7 +916,7 @@ sealed class CornerPicker : Drawn
             Ui.FillRound(g, Ui.ControlFill, box, S(4));
             Ui.StrokeRound(g, chosen ? Ui.Accent : Ui.StrongStroke, box, S(4), chosen ? 2 * Scale_ : Scale_);
             if (_boxes.Count > 1)
-                Ui.DrawText(g, (_boxes.FindIndex(b => b.Screen == screen) + 1).ToString(), Ui.Subtitle, box,
+                Ui.DrawText(g, (_boxes.FindIndex(b => b.Screen == screen) + 1).ToString(), Ui.Subtitle(Dpi), box,
                     Ui.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             if (chosen) DrawL(g, box, _corner, Ui.Accent);
             if (_hover is { } h && h.Item1 == screen.DeviceName && !(chosen && h.Item2 == _corner))
@@ -892,7 +927,7 @@ sealed class CornerPicker : Drawn
         var monitorName = _boxes.FirstOrDefault(b => b.Screen.DeviceName == showing.Item1).Name ?? "Monitor";
         var cornerName = Corners.First(c => c.Key == showing.Item2).Name;
         var label = _boxes.Count > 1 ? $"{monitorName}, {cornerName}" : char.ToUpper(cornerName[0]) + cornerName[1..];
-        Ui.DrawText(g, label, Ui.Body, new Rectangle(0, S(120), Width, S(22)),
+        Ui.DrawText(g, label, Ui.Body(Dpi), new Rectangle(0, S(120), Width, S(22)),
             _hover != null && _hover != (Selected, _corner) ? Ui.TextSecondary : Ui.Text);
     }
 

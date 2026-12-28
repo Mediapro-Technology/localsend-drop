@@ -14,6 +14,7 @@ static class Program
     {
         if (args.Contains("--list")) return ListDevices();
         if (args.Length == 2 && args[0] == "--snapshot") return Snapshot.Run(args[1]);
+        if (args.Length == 2 && args[0] == "--window-check") return WindowCheck.Run(args[1]);
         if (args.Length >= 2 && args[0] == "--qr-serve") return Snapshot.QrServe(args[1..]);
         if (args.Length == 1 && args[0] == "--qr-inbox") return Snapshot.QrInbox();
         if (args.Length == 2 && args[0] == "--screen-test") return Snapshot.ScreenTest(args[1]);
@@ -24,6 +25,9 @@ static class Program
         if (args.Length == 1 && args[0] == "--input-helper") return AdminHelper.RunHelper();
         if (args.Length == 1 && args[0] == "--kvm-helpertest") return HelperTest.Run();
         if (args.Length == 1 && args[0] == "--kvm-dragtest") return DragTest.Run();
+
+        // First of all: once anything has been drawn or measured, fonts keep the scale the process had at that moment.
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 
         // Explorer's "Send with LocalSend Drop" passes: --share "<path>"
         var share = args.Length >= 2 && args[0] == "--share" ? args.Skip(1).ToList() : null;

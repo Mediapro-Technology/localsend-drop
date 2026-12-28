@@ -5,7 +5,7 @@ namespace LocalSendDrop;
 /// corner; dragging a file (or the mouse) into it opens a flyout listing the
 /// devices nearby, styled like Windows 11's Quick Settings. Dropping on a row sends.
 /// </summary>
-sealed class DropPanel : Form
+sealed class DropPanel : ScaledForm
 {
     readonly Identity _id;
     readonly Discovery _discovery;
@@ -164,7 +164,13 @@ sealed class DropPanel : Form
         base.Dispose(disposing);
     }
 
-    int S(int v) => LogicalToDeviceUnits(v);
+    // It belongs to the corner you chose: a change of screen or scale puts it back there.
+    protected override ScreenInfo HomeScreen => ScreenInfo.DropZone;
+    protected override bool Pinned => true;
+    protected override int Gap => 12;
+    /// <summary>Closed, it's a line on the very edge of the screen, over the taskbar if that's there.</summary>
+    protected override Rectangle Allowed(ScreenInfo s) => _expanded ? s.Work : s.Bounds;
+    protected override void Refit(ScreenInfo s, Point? at) => Reposition();
 
     protected override CreateParams CreateParams
     {
@@ -195,12 +201,6 @@ sealed class DropPanel : Form
     {
         if (m.Msg == 0x0312) Hotkey?.Invoke((int)m.WParam); // WM_HOTKEY
         base.WndProc(ref m);
-    }
-
-    protected override void OnLoad(EventArgs e)
-    {
-        base.OnLoad(e);
-        Collapse();
     }
 
     public void ShowExpanded() => Expand(false);
@@ -255,19 +255,21 @@ sealed class DropPanel : Form
         _expanded = false;
         _leaveTimer.Stop();
         Effects.Stop(this);
-        Opacity = 1;
+        if (!Effects.Still) Opacity = 1;
         _dragTitle = _dragSub = null;
         if (!_shelved) _pending = null;
         _pendingText = null;
         _hover = _dragOver = _hoverRecent = -1;
         _scroll = 0;
-        var screen = Settings.Current.TargetScreen.Bounds;
+        var home = HomeScreen;
+        var screen = home.Bounds;
         var st = Settings.Current;
+        Solve(home, 0, _ => new Size(S(160), S(160)));
         int len = S(140), t = S(3);
         Ui.Chrome(Handle, round: false);
-        Bounds = st.Center
+        PlaceAt(st.Center
             ? new Rectangle(screen.Left + (screen.Width - S(160)) / 2, screen.Top, S(160), t + S(1))
-            : new Rectangle(st.Right ? screen.Right - len : screen.Left, st.Bottom ? screen.Bottom - len : screen.Top, len, len);
+            : new Rectangle(st.Right ? screen.Right - len : screen.Left, st.Bottom ? screen.Bottom - len : screen.Top, len, len));
         if (st.ZoneStyle == "Mouth")
         {
             // The mouth is its own window; this one steps aside until it's needed.
@@ -306,16 +308,18 @@ sealed class DropPanel : Form
         var opening = !_expanded;
         _expanded = true;
         // Invisible before the corner shape goes, so nothing flashes before the fade-in.
-        if (opening && Ui.Style != Ui.Look.Windows10) Opacity = 0.01;
+        if (opening && !Effects.Still && Ui.Style != Ui.Look.Windows10) Opacity = 0.01;
         Region = null;
         Ui.Chrome(Handle);
+        var home = HomeScreen;
+        Solve(home, Gap, Wanted);   // the scale it opens at
         _devices = Ordered();
         _recent = History.Latest(5).ToList();
         if (opening && _shelved && _pending != null) SummarizePaths(_pending.ToArray());
         if (opening)
         {
             // Glass: blur whatever the panel is about to cover (its whole column, it may grow).
-            var wa = Settings.Current.TargetScreen.WorkingArea;
+            var wa = home.Work;
             var w = S(Width_);
             var x = Settings.Current.ZoneX(wa, w, S(12) + MouthRoom);
             Effects.Capture(this, new Rectangle(x, wa.Top, w, wa.Height));
@@ -357,30 +361,48 @@ sealed class DropPanel : Form
     int MouthRoom => Settings.Current.ZoneStyle == "Mouth" && !Settings.Current.Center ? S(52) : 0;
     /// <summary>At the top centre the mouth hangs down, so the panel opens below it.</summary>
     int MouthDrop => Settings.Current.ZoneStyle == "Mouth" ? S(40) : 0;
-    const int Width_ = 340, HeaderH = 72, RowH = 56, FooterH = 48, EmptyH = 112, RecentH = 48, RecentLabelH = 40, Inset = 4;
+    const int Width_ = 340, MinList = 168, HeaderH = 72, RowH = 56, FooterH = 48, EmptyH = 112, RecentH = 48, RecentLabelH = 40, Inset = 4;
 
     /// <summary>Recent transfers are hidden while you're holding files, to keep the targets clear.</summary>
     bool ShowRecent => _dragTitle == null && !Holding && _recent.Count > 0;
 
-    /// <summary>Sizes the window to its content and lays out hit areas.</summary>
-    void Measure()
+    /// <summary>The heights of what's in the list, at the current scale.</summary>
+    (int Everyone, int Groups, int Listed, int Devices, int Content) Heights()
     {
-        var wa = Settings.Current.TargetScreen.WorkingArea;
-        int m = S(12), w = S(Width_);
         var everyoneH = _devices.Count >= 2 ? S(RowH) : 0;
         _trayH = _pending is { Count: > 0 } ? S(TrayH) : 0;
         var groupsH = _devices.Count == 0 ? 0 : Settings.Current.Groups.Count * S(RowH);
         var listedH = _trayH + (_devices.Count == 0 ? S(EmptyH) : everyoneH + groupsH + _devices.Count * S(RowH));
         var devicesH = listedH + S(RowH) + S(8);   // + "Phone without the app"
-        var contentH = devicesH + (ShowRecent ? S(RecentLabelH) + _recent.Count * S(RecentH) + S(8) : 0);
-        var maxContent = wa.Height - 2 * m - S(HeaderH + FooterH) - (Settings.Current.Center ? MouthDrop : 0);
-        var listH = Math.Min(contentH, maxContent);
-        var h = S(HeaderH) + listH + S(FooterH);
+        return (everyoneH, groupsH, listedH, devicesH,
+            devicesH + (ShowRecent ? S(RecentLabelH) + _recent.Count * S(RecentH) + S(8) : 0));
+    }
+
+    /// <summary>As tall as its content, as far as the screen has room; the list scrolls past that.</summary>
+    protected override Size Wanted(Size room)
+    {
+        var drop = Settings.Current.Center ? MouthDrop : 0;
+        var content = Heights().Content;
+        var listH = Math.Max(Math.Min(content, S(MinList)), Math.Min(content, room.Height - S(HeaderH + FooterH) - drop));
+        return new(S(Width_) + MouthRoom, S(HeaderH) + listH + S(FooterH) + drop);
+    }
+
+    /// <summary>Sizes the window to its content and lays out hit areas.</summary>
+    void Measure()
+    {
+        var s = HomeScreen;
+        var wa = s.Work;
+        var st = Settings.Current;
+        var wanted = Solve(s, Gap, Wanted);
+        var (everyoneH, groupsH, listedH, devicesH, contentH) = Heights();
+        int m = S(Gap), w = Math.Min(S(Width_), wanted.Width), h = wanted.Height - (st.Center ? MouthDrop : 0);
+        var listH = h - S(HeaderH) - S(FooterH);
         _scroll = Math.Clamp(_scroll, 0, Math.Max(0, contentH - listH));
 
-        var st = Settings.Current;
-        Bounds = new Rectangle(st.ZoneX(wa, w, m + MouthRoom),
-            (st.Bottom ? wa.Bottom - h - m : wa.Top + m + (st.Center ? MouthDrop : 0)) + Effects.SlideOffset(this), w, h);
+        var place = WindowFit.Inside(new Rectangle(st.ZoneX(wa, w, m + MouthRoom),
+            st.Bottom ? wa.Bottom - h - m : wa.Top + m + (st.Center ? MouthDrop : 0), w, h), wa);
+        place.Offset(0, Effects.SlideOffset(this));
+        PlaceAt(place);
 
         _list = new Rectangle(0, S(HeaderH), w, listH);
         _rows.Clear();
@@ -407,7 +429,7 @@ sealed class DropPanel : Form
         if (ShowRecent)
         {
             _recentLabelY = _list.Top + devicesH - _scroll;
-            var cw = TextRenderer.MeasureText("Clear", Ui.Body, Size.Empty, TextFormatFlags.NoPadding).Width;
+            var cw = TextRenderer.MeasureText("Clear", Ui.Body(Dpi), Size.Empty, TextFormatFlags.NoPadding).Width;
             _clear = new Rectangle(w - S(16) - cw, _recentLabelY + S(12), cw, S(20));
             for (var i = 0; i < _recent.Count; i++)
                 _recentRows.Add(new Rectangle(S(Inset), _recentLabelY + S(RecentLabelH) + i * S(RecentH), w - S(2 * Inset), S(RecentH)));
@@ -420,7 +442,7 @@ sealed class DropPanel : Form
         _gear = new Rectangle(w - S(44), fy + S(8), S(32), S(32));
         _refresh = new Rectangle(w - S(80), fy + S(8), S(32), S(32));
         _quiet = new Rectangle(w - S(116), fy + S(8), S(32), S(32));
-        var again = TextRenderer.MeasureText("Search again", Ui.Body, Size.Empty, TextFormatFlags.NoPadding);
+        var again = TextRenderer.MeasureText("Search again", Ui.Body(Dpi), Size.Empty, TextFormatFlags.NoPadding);
         _again = _devices.Count == 0 ? new Rectangle(S(16), _list.Top + _trayH + S(70), again.Width, S(24)) : Rectangle.Empty;
     }
 
@@ -502,8 +524,8 @@ sealed class DropPanel : Form
             ? $"{Path.GetFileName(_pending![_hoverTile].TrimEnd('\\'))}. Click to take it off"
             : _dragSub ?? (_devices.Count == 0 ? "No devices found yet" : "Drop files on a device, or click one");
         var titleW = (_discard.IsEmpty ? _shelf.IsEmpty ? w - pad : _shelf.Left : _discard.Left) - pad - S(8);
-        Ui.DrawText(g, title, Ui.BodyStrong, new Rectangle(pad, S(16), titleW, S(20)), Ui.Text);
-        Ui.DrawText(g, sub, Ui.Caption, new Rectangle(pad, S(38), titleW, S(18)), Ui.TextSecondary);
+        Ui.DrawText(g, title, Ui.BodyStrong(Dpi), new Rectangle(pad, S(16), titleW, S(20)), Ui.Text);
+        Ui.DrawText(g, sub, Ui.Caption(Dpi), new Rectangle(pad, S(38), titleW, S(18)), Ui.TextSecondary);
         if (Holding) PaintIcon(g, _discard, Ui.GlyphClose, "discard");
         if (!_shelf.IsEmpty) PaintShelf(g, _shelf);
 
@@ -519,8 +541,8 @@ sealed class DropPanel : Form
         if (ShowRecent)
         {
             using (var line = new Pen(Ui.Divider)) g.DrawLine(line, pad, _recentLabelY, w - pad, _recentLabelY);
-            Ui.DrawText(g, "Recent", Ui.BodyStrong, new Rectangle(pad, _recentLabelY + S(12), w - 2 * pad, S(20)), Ui.Text);
-            Ui.DrawText(g, "Clear", Ui.Body, _clear, _hoverIcon == "clear" ? Ui.TextSecondary : Ui.AccentText);
+            Ui.DrawText(g, "Recent", Ui.BodyStrong(Dpi), new Rectangle(pad, _recentLabelY + S(12), w - 2 * pad, S(20)), Ui.Text);
+            Ui.DrawText(g, "Clear", Ui.Body(Dpi), _clear, _hoverIcon == "clear" ? Ui.TextSecondary : Ui.AccentText);
             for (var i = 0; i < _recentRows.Count; i++)
                 if (_recentRows[i].IntersectsWith(_list)) PaintRecent(g, _recent[i], _recentRows[i], i == _hoverRecent);
         }
@@ -533,12 +555,12 @@ sealed class DropPanel : Form
         var footer = _refreshing ? "Searching for devices…"
             : Settings.Current.DoNotDisturb ? "Do not disturb is on"
             : _id.Alias;
-        Ui.DrawText(g, footer, Ui.Caption, new Rectangle(pad, fy, _quiet.Left - pad - S(4), S(FooterH)), Ui.TextSecondary);
+        Ui.DrawText(g, footer, Ui.Caption(Dpi), new Rectangle(pad, fy, _quiet.Left - pad - S(4), S(FooterH)), Ui.TextSecondary);
         // Like a Quick Settings toggle: accent-filled while on.
         if (Settings.Current.DoNotDisturb)
         {
             Ui.FillRound(g, _hoverIcon == "quiet" ? Ui.AccentHover : Ui.Accent, _quiet, S(4));
-            Ui.DrawIcon(g, Ui.GlyphQuiet, 12f, _quiet, Ui.TextOnAccent);
+            Ui.DrawIcon(g, Dpi, Ui.GlyphQuiet, 12f, _quiet, Ui.TextOnAccent);
         }
         else PaintIcon(g, _quiet, Ui.GlyphQuiet, "quiet");
         PaintIcon(g, _refresh, Ui.GlyphRefresh, "refresh");
@@ -549,13 +571,13 @@ sealed class DropPanel : Form
     {
         if (hot) Ui.FillRound(g, Ui.SubtleHover, r, S(4));
         var icon = new Rectangle(r.Left + S(12), r.Top, S(20), r.Height);
-        Ui.DrawIcon(g, h.Received ? Ui.GlyphDown : Ui.GlyphUp, 11f, icon, h.Ok ? Ui.TextSecondary : Ui.Error);
+        Ui.DrawIcon(g, Dpi, h.Received ? Ui.GlyphDown : Ui.GlyphUp, 11f, icon, h.Ok ? Ui.TextSecondary : Ui.Error);
         var x = icon.Right + S(12);
         var tw = r.Right - x - S(12);
         var when = History.Ago(h.Time);
-        var whenW = TextRenderer.MeasureText(when, Ui.Caption, Size.Empty, TextFormatFlags.NoPadding).Width;
-        Ui.DrawText(g, h.Title, Ui.Body, new Rectangle(x, r.Top + S(5), tw - whenW - S(8), S(20)), Ui.Text);
-        Ui.DrawText(g, when, Ui.Caption, new Rectangle(r.Right - S(12) - whenW, r.Top + S(5), whenW, S(20)), Ui.TextTertiary);
+        var whenW = TextRenderer.MeasureText(when, Ui.Caption(Dpi), Size.Empty, TextFormatFlags.NoPadding).Width;
+        Ui.DrawText(g, h.Title, Ui.Body(Dpi), new Rectangle(x, r.Top + S(5), tw - whenW - S(8), S(20)), Ui.Text);
+        Ui.DrawText(g, when, Ui.Caption(Dpi), new Rectangle(r.Right - S(12) - whenW, r.Top + S(5), whenW, S(20)), Ui.TextTertiary);
         var who = $"{(h.Received ? "From" : "To")} {h.Peer}";
         var sub = h.Ok ? who : $"{who}: {h.Error ?? "failed"}";
         if (hot)
@@ -563,7 +585,7 @@ sealed class DropPanel : Form
                 : h.Received && h.Ok ? "Select to open, or drag it somewhere"
                 : !h.Received && !h.Ok && CanRetry(h) ? "Select to try again"
                 : "Select to show in folder";
-        Ui.DrawText(g, sub, Ui.Caption, new Rectangle(x, r.Top + S(25), tw, S(18)), h.Ok || hot ? Ui.TextSecondary : Ui.Error);
+        Ui.DrawText(g, sub, Ui.Caption(Dpi), new Rectangle(x, r.Top + S(25), tw, S(18)), h.Ok || hot ? Ui.TextSecondary : Ui.Error);
     }
 
     bool CanRetry(HistoryEntry h) =>
@@ -573,17 +595,17 @@ sealed class DropPanel : Form
     void PaintIcon(Graphics g, Rectangle r, string glyph, string key)
     {
         if (_hoverIcon == key) Ui.FillRound(g, Ui.SubtleHover, r, S(4));
-        Ui.DrawIcon(g, glyph, 12f, r, Ui.Text);
+        Ui.DrawIcon(g, Dpi, glyph, 12f, r, Ui.Text);
     }
 
     void PaintEmpty(Graphics g, int pad, int w)
     {
         var y = _list.Top + _trayH + S(8);
-        Ui.DrawText(g, "No devices nearby", Ui.Body, new Rectangle(pad, y, w - 2 * pad, S(20)), Ui.Text);
-        TextRenderer.DrawText(g, "Other PCs need LocalSend Drop open, phones need LocalSend, and both need to be on this network.",
-            Ui.Caption, new Rectangle(pad, y + S(24), w - 2 * pad, S(36)), Ui.TextSecondary,
+        Ui.DrawText(g, "No devices nearby", Ui.Body(Dpi), new Rectangle(pad, y, w - 2 * pad, S(20)), Ui.Text);
+        Ui.DrawWrapped(g, "Other PCs need LocalSend Drop open, phones need LocalSend, and both need to be on this network.",
+            Ui.Caption(Dpi), new Rectangle(pad, y + S(24), w - 2 * pad, S(36)), Ui.TextSecondary,
             TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-        Ui.DrawText(g, "Search again", Ui.Body, _again, _hoverIcon == "again" ? Ui.TextSecondary : Ui.AccentText);
+        Ui.DrawText(g, "Search again", Ui.Body(Dpi), _again, _hoverIcon == "again" ? Ui.TextSecondary : Ui.AccentText);
     }
 
     void PaintEveryone(Graphics g, Rectangle r)
@@ -592,10 +614,10 @@ sealed class DropPanel : Form
         if (target || _hover == Everyone) Ui.FillRound(g, Ui.SubtleHover, r, S(4));
         if (target) Ui.FillRound(g, Ui.Accent, new RectangleF(r.Left, r.Top + (r.Height - S(16)) / 2f, S(3), S(16)), S(2) / 2f + 0.5f);
         var icon = new Rectangle(r.Left + S(12), r.Top, S(24), r.Height);
-        Ui.DrawIcon(g, Ui.GlyphPeople, 14f, icon, Ui.Text);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphPeople, 14f, icon, Ui.Text);
         var x = icon.Right + S(12);
-        Ui.DrawText(g, "Everyone nearby", Ui.Body, new Rectangle(x, r.Top + S(9), r.Right - x - S(12), S(20)), Ui.Text);
-        Ui.DrawText(g, target ? $"Release to send to all {_devices.Count}" : $"Send to all {_devices.Count} devices at once", Ui.Caption,
+        Ui.DrawText(g, "Everyone nearby", Ui.Body(Dpi), new Rectangle(x, r.Top + S(9), r.Right - x - S(12), S(20)), Ui.Text);
+        Ui.DrawText(g, target ? $"Release to send to all {_devices.Count}" : $"Send to all {_devices.Count} devices at once", Ui.Caption(Dpi),
             new Rectangle(x, r.Top + S(29), r.Right - x - S(12), S(18)), target ? Ui.AccentText : Ui.TextSecondary);
     }
 
@@ -608,14 +630,14 @@ sealed class DropPanel : Form
         if (target || (_hover == row && nearby > 0)) Ui.FillRound(g, Ui.SubtleHover, r, S(4));
         if (target) Ui.FillRound(g, Ui.Accent, new RectangleF(r.Left, r.Top + (r.Height - S(16)) / 2f, S(3), S(16)), S(2) / 2f + 0.5f);
         var icon = new Rectangle(r.Left + S(12), r.Top, S(24), r.Height);
-        Ui.DrawIcon(g, Ui.GlyphPeople, 14f, icon, nearby > 0 ? Ui.Text : Ui.TextTertiary);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphPeople, 14f, icon, nearby > 0 ? Ui.Text : Ui.TextTertiary);
         var x = icon.Right + S(12);
-        Ui.DrawText(g, group.Name, Ui.Body, new Rectangle(x, r.Top + S(9), r.Right - x - S(12), S(20)), nearby > 0 ? Ui.Text : Ui.TextTertiary);
+        Ui.DrawText(g, group.Name, Ui.Body(Dpi), new Rectangle(x, r.Top + S(9), r.Right - x - S(12), S(20)), nearby > 0 ? Ui.Text : Ui.TextTertiary);
         var sub = target ? $"Release to send to {nearby}"
             : nearby == 0 ? "No one in this group is nearby"
             : nearby == group.Members.Count ? $"Send to all {nearby}"
             : $"{nearby} of {group.Members.Count} nearby";
-        Ui.DrawText(g, sub, Ui.Caption, new Rectangle(x, r.Top + S(29), r.Right - x - S(12), S(18)), target ? Ui.AccentText : Ui.TextSecondary);
+        Ui.DrawText(g, sub, Ui.Caption(Dpi), new Rectangle(x, r.Top + S(29), r.Right - x - S(12), S(18)), target ? Ui.AccentText : Ui.TextSecondary);
     }
 
     /// <summary>The group's members that are nearby right now.</summary>
@@ -637,7 +659,7 @@ sealed class DropPanel : Form
             Ui.FillRound(g, hover ? Ui.ControlHover : Ui.ControlFill, r, radius);
             if (i >= TileFiles)
             {
-                Ui.DrawText(g, $"+{_pending!.Count - TileFiles}", Ui.BodyStrong, r, Ui.TextSecondary,
+                Ui.DrawText(g, $"+{_pending!.Count - TileFiles}", Ui.BodyStrong(Dpi), r, Ui.TextSecondary,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 Ui.StrokeRound(g, Ui.ControlStroke, r, radius);
                 continue;
@@ -663,14 +685,14 @@ sealed class DropPanel : Form
                 g.DrawImage(image, new Rectangle(r.Left + (r.Width - s) / 2, r.Top + (r.Height - s) / 2, s, s));
             }
             else
-                Ui.DrawIcon(g, Directory.Exists(path) ? Ui.GlyphFolder : Ui.GlyphShelf, 16f, r, Ui.TextSecondary);
+                Ui.DrawIcon(g, Dpi, Directory.Exists(path) ? Ui.GlyphFolder : Ui.GlyphShelf, 16f, r, Ui.TextSecondary);
             Ui.StrokeRound(g, hover ? Ui.Accent : Ui.ControlStroke, r, radius);
             if (hover)
             {
                 // Remove badge in the corner.
                 var b = new Rectangle(r.Right - S(18), r.Top + S(2), S(16), S(16));
                 using (var fill = new SolidBrush(Ui.Solid(Ui.Flyout))) g.FillEllipse(fill, b);
-                Ui.DrawIcon(g, Ui.GlyphClose, 6.5f, b, Ui.Text);
+                Ui.DrawIcon(g, Dpi, Ui.GlyphClose, 6.5f, b, Ui.Text);
             }
         }
     }
@@ -694,10 +716,10 @@ sealed class DropPanel : Form
             g.SmoothingMode = smooth;
         }
         var fore = target ? Ui.TextOnAccent : inviting ? Ui.AccentText : Ui.TextSecondary;
-        Ui.DrawIcon(g, Ui.GlyphShelf, 13f, new Rectangle(r.Left, r.Top + S(5), r.Width, S(20)), fore);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphShelf, 13f, new Rectangle(r.Left, r.Top + S(5), r.Width, S(20)), fore);
         var onShelf = _pending?.Count ?? 0;
         var label = target ? "Keep" : onShelf > 0 ? $"{onShelf} kept" : "Shelf";
-        Ui.DrawText(g, label, Ui.Caption, new Rectangle(r.Left, r.Top + S(26), r.Width, S(16)), fore,
+        Ui.DrawText(g, label, Ui.Caption(Dpi), new Rectangle(r.Left, r.Top + S(25), r.Width, S(18)), fore,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
@@ -738,10 +760,10 @@ sealed class DropPanel : Form
         if (target || _hover == QrRow) Ui.FillRound(g, Ui.SubtleHover, r, S(4));
         if (target) Ui.FillRound(g, Ui.Accent, new RectangleF(r.Left, r.Top + (r.Height - S(16)) / 2f, S(3), S(16)), S(2) / 2f + 0.5f);
         var icon = new Rectangle(r.Left + S(12), r.Top, S(24), r.Height);
-        Ui.DrawIcon(g, Ui.GlyphQr, 14f, icon, Ui.Text);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphQr, 14f, icon, Ui.Text);
         var x = icon.Right + S(12);
-        Ui.DrawText(g, "Phone without the app", Ui.Body, new Rectangle(x, r.Top + S(9), r.Right - x - S(12), S(20)), Ui.Text);
-        Ui.DrawText(g, target ? "Release to show a QR code" : "Send or receive with a QR code", Ui.Caption,
+        Ui.DrawText(g, "Phone without the app", Ui.Body(Dpi), new Rectangle(x, r.Top + S(9), r.Right - x - S(12), S(20)), Ui.Text);
+        Ui.DrawText(g, target ? "Release to show a QR code" : "Send or receive with a QR code", Ui.Caption(Dpi),
             new Rectangle(x, r.Top + S(29), r.Right - x - S(12), S(18)), target ? Ui.AccentText : Ui.TextSecondary);
     }
 
@@ -754,7 +776,7 @@ sealed class DropPanel : Form
         if (target) Ui.FillRound(g, Ui.Accent, new RectangleF(r.Left, r.Top + (r.Height - S(16)) / 2f, S(3), S(16)), S(2) / 2f + 0.5f);
 
         var icon = new Rectangle(r.Left + S(12), r.Top, S(24), r.Height);
-        Ui.DrawIcon(g, Ui.DeviceGlyph(d), 14f, icon, Ui.Text);
+        Ui.DrawIcon(g, Dpi, Ui.DeviceGlyph(d), 14f, icon, Ui.Text);
 
         var x = icon.Right + S(12);
         var tw = r.Right - x - S(12);
@@ -768,13 +790,13 @@ sealed class DropPanel : Form
         if (Settings.Current.Favorites.Contains(d.Fingerprint))
         {
             var pin = new Rectangle(r.Right - S(32), r.Top, S(20), r.Height);
-            Ui.DrawIcon(g, Ui.GlyphPin, 10f, pin, Ui.TextTertiary);
+            Ui.DrawIcon(g, Dpi, Ui.GlyphPin, 10f, pin, Ui.TextTertiary);
             tw -= S(24);
         }
-        Ui.DrawText(g, NameOf(d), Ui.Body, new Rectangle(x, r.Top + S(9), tw, S(20)), Ui.Text);
-        Ui.DrawText(g, sub, Ui.Caption, new Rectangle(x, r.Top + S(29), tw, S(18)), subColor);
+        Ui.DrawText(g, NameOf(d), Ui.Body(Dpi), new Rectangle(x, r.Top + S(9), tw, S(20)), Ui.Text);
+        Ui.DrawText(g, sub, Ui.Caption(Dpi), new Rectangle(x, r.Top + S(29), tw, S(18)), subColor);
         if (st?.Fraction is double f)
-            Ui.Progress(g, new Rectangle(x, r.Bottom - S(8), tw, S(4)), f, DeviceDpi / 96f);
+            Ui.Progress(g, new Rectangle(x, r.Bottom - S(8), tw, S(4)), f, Dpi / 96f);
     }
 
     // ---- mouse ----

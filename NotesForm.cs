@@ -6,7 +6,7 @@ namespace LocalSendDrop;
 /// A small conversation window with one device: your messages on the right in the
 /// accent colour, theirs on the left, a text box at the bottom.
 /// </summary>
-sealed class NotesForm : Form
+sealed class NotesForm : ScaledForm
 {
     readonly string _fingerprint, _name;
     readonly Func<string, Task<string?>> _send;
@@ -56,20 +56,22 @@ sealed class NotesForm : Form
         base.Dispose(disposing);
     }
 
-    int S(int v) => LogicalToDeviceUnits(v);
-    const int W = 400, H = 560, HeaderH = 72, FooterH = 72;
+    const int W = 400, H = 560, MinH = 360, HeaderH = 72, FooterH = 72;
 
-    protected override void OnLoad(EventArgs e)
+    protected override Size Wanted(Size room) => new(S(W), Math.Max(S(MinH), Math.Min(S(H), room.Height)));
+
+    protected override void LayOut()
     {
-        base.OnLoad(e);
-        int w = S(W), h = S(H), pad = S(16);
-        ClientSize = new Size(w, h);
+        int w = ClientSize.Width, h = ClientSize.Height, pad = S(16);
         _view.SetBounds(0, S(HeaderH), w, h - S(HeaderH) - S(FooterH));
         _input.SetBounds(pad, h - S(FooterH) + S(20), w - 2 * pad - S(88), S(32));
         _sendButton.SetBounds(w - pad - S(80), h - S(FooterH) + S(20), S(80), S(32));
         _close = new Rectangle(w - S(48), S(16), S(32), S(32));
-        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Location = new Point(wa.Left + (wa.Width - w) / 2, wa.Top + (wa.Height - h) / 2);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
         _view.Reload();
         Effects.Show(this, S(10));
     }
@@ -117,11 +119,11 @@ sealed class NotesForm : Form
         var g = e.Graphics;
         g.Clear(Ui.Base);
         int pad = S(16), w = ClientSize.Width, h = ClientSize.Height;
-        Ui.DrawText(g, _name, Ui.Subtitle, new Rectangle(pad, S(14), w - pad - S(56), S(28)), Ui.Text);
-        Ui.DrawText(g, _error ?? "Messages are kept on this PC only", Ui.Caption, new Rectangle(pad, S(42), w - 2 * pad, S(18)),
+        Ui.DrawText(g, _name, Ui.Subtitle(Dpi), new Rectangle(pad, S(14), w - pad - S(56), S(28)), Ui.Text);
+        Ui.DrawText(g, _error ?? "Messages are kept on this PC only", Ui.Caption(Dpi), new Rectangle(pad, S(42), w - 2 * pad, S(18)),
             _error != null ? Ui.Error : Ui.TextSecondary);
         if (_closeHot) Ui.FillRound(g, Ui.SubtleHover, _close, S(4));
-        Ui.DrawIcon(g, Ui.GlyphClose, 10f, _close, Ui.Text);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphClose, 10f, _close, Ui.Text);
         using var line = new Pen(Ui.Divider);
         g.DrawLine(line, 0, S(HeaderH) - 1, w, S(HeaderH) - 1);
         g.DrawLine(line, 0, h - S(FooterH), w, h - S(FooterH));
@@ -227,6 +229,8 @@ sealed class MessagesView : Drawn
         Invalidate();
     }
 
+    public override void ScaleChanged() { _scroll = 0; base.ScaleChanged(); }
+
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Focus(); }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -239,7 +243,7 @@ sealed class MessagesView : Drawn
 
         if (_notes.Count == 0)
         {
-            TextRenderer.DrawText(g, "No messages yet. Write one below; it pops up on their screen.", Ui.Caption,
+            Ui.DrawWrapped(g, "No messages yet. Write one below; it pops up on their screen.", Ui.Caption(Dpi),
                 new Rectangle(pad, S(16), Width - 2 * pad, S(40)), Ui.TextSecondary, wrap);
             return;
         }
@@ -250,7 +254,7 @@ sealed class MessagesView : Drawn
         for (var i = _notes.Count - 1; i >= 0; i--)
         {
             var n = _notes[i];
-            var size = TextRenderer.MeasureText(g, n.Text, Ui.Body, new Size(maxW - S(24), int.MaxValue), wrap);
+            var size = TextRenderer.MeasureText(g, n.Text, Ui.Body(Dpi), new Size(maxW - S(24), int.MaxValue), wrap);
             var bw = size.Width + S(24);
             var bh = size.Height + S(16);
             // A time line under the last message of each run from the same side.
@@ -273,19 +277,19 @@ sealed class MessagesView : Drawn
             var copy = new Rectangle(n.FromMe ? b.Left - S(4) - cs : b.Right + S(4), b.Top + (Math.Min(b.Height, S(40)) - cs) / 2, cs, cs);
             _shown.Add((n, b, copy));
             if (n == _hot && _copyHot) Ui.FillRound(g, Ui.SubtleHover, copy, S(4));
-            Ui.DrawIcon(g, n == _copied ? Ui.GlyphCheck : Ui.GlyphCopy, 10f, copy, n == _copied ? Ui.Success : Ui.TextSecondary);
+            Ui.DrawIcon(g, Dpi, n == _copied ? Ui.GlyphCheck : Ui.GlyphCopy, 10f, copy, n == _copied ? Ui.Success : Ui.TextSecondary);
             if (n.FromMe) Ui.FillRound(g, n.Failed ? Ui.ControlStroke : Ui.Accent, b, S(8));
             else
             {
                 Ui.FillRound(g, Ui.Card, b, S(8));
                 Ui.StrokeRound(g, Ui.CardStroke, b, S(8));
             }
-            TextRenderer.DrawText(g, n.Text, Ui.Body, t, n.FromMe && !n.Failed ? Ui.TextOnAccent : Ui.Text, wrap);
+            Ui.DrawWrapped(g, n.Text, Ui.Body(Dpi), t, n.FromMe && !n.Failed ? Ui.TextOnAccent : Ui.Text, wrap);
             if (showTime)
             {
                 var label = n.Failed ? "Not delivered" : n.Time.ToLocalTime().ToString("t");
                 var flags = (n.FromMe ? TextFormatFlags.Right : TextFormatFlags.Left) | TextFormatFlags.NoPadding;
-                TextRenderer.DrawText(g, label, Ui.Caption, new Rectangle(pad, b.Bottom + S(2), Width - 2 * pad, S(16)),
+                Ui.DrawWrapped(g, label, Ui.Caption(Dpi), new Rectangle(pad, b.Bottom + S(1), Width - 2 * pad, S(18)),
                     n.Failed ? Ui.Error : Ui.TextTertiary, flags);
             }
         }

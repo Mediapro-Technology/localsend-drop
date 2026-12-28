@@ -207,7 +207,7 @@ static class Pairing
 }
 
 /// <summary>"Which side of this PC is it?" Four buttons, or Cancel.</summary>
-sealed class EdgeForm : Form
+sealed class EdgeForm : ScaledForm
 {
     public static Edge? Ask(string name)
     {
@@ -217,17 +217,16 @@ sealed class EdgeForm : Form
 
     Edge? _chosen;
     readonly string _name;
+    readonly List<(Control Button, Rectangle Place)> _buttons = [];   // places at 100%
 
-    EdgeForm(string name)
+    internal EdgeForm(string name)
     {
         _name = name;
         FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.CenterScreen;
+        StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = false;
         BackColor = Ui.Base;
-        int S(int v) => LogicalToDeviceUnits(v);
-        ClientSize = new Size(S(360), S(236));
         (string text, Edge edge, int x, int y)[] buttons =
         [
             ("Above", Edge.Top, 104, 84), ("Left", Edge.Left, 24, 124),
@@ -236,16 +235,23 @@ sealed class EdgeForm : Form
         foreach (var (text, edge, x, y) in buttons)
         {
             var b = new PillButton(text, primary: true);
-            b.SetBounds(S(x), S(y), S(152), S(32));
+            _buttons.Add((b, new Rectangle(x, y, 152, 32)));
             b.Click += (_, _) => { _chosen = edge; DialogResult = DialogResult.OK; };
             Controls.Add(b);
         }
         var cancel = new PillButton("Cancel");
-        cancel.SetBounds(S(264), S(196), S(72), S(28));
+        _buttons.Add((cancel, new Rectangle(264, 196, 72, 28)));
         cancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
         Controls.Add(cancel);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; };
+    }
+
+    protected override Size Wanted(Size room) => new(S(360), S(236));
+
+    protected override void LayOut()
+    {
+        foreach (var (b, r) in _buttons) b.SetBounds(S(r.X), S(r.Y), S(r.Width), S(r.Height));
     }
 
     protected override CreateParams CreateParams
@@ -261,19 +267,19 @@ sealed class EdgeForm : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        int S(int v) => LogicalToDeviceUnits(v);
         e.Graphics.Clear(Ui.Base);
-        Ui.DrawText(e.Graphics, $"Where is {_name}?", Ui.Subtitle, new Rectangle(S(24), S(20), S(312), S(30)), Ui.Text);
-        Ui.DrawText(e.Graphics, "Push the pointer off that edge to use it.", Ui.Body, new Rectangle(S(24), S(52), S(312), S(22)), Ui.TextSecondary);
+        Ui.DrawText(e.Graphics, $"Where is {_name}?", Ui.Subtitle(Dpi), new Rectangle(S(24), S(20), S(312), S(30)), Ui.Text);
+        Ui.DrawText(e.Graphics, "Push the pointer off that edge to use it.", Ui.Body(Dpi), new Rectangle(S(24), S(52), S(312), S(22)), Ui.TextSecondary);
     }
 }
 
 /// <summary>Shows the pairing code while the other PC decides. "Codes match" or Cancel.</summary>
-sealed class CodeForm : Form
+sealed class CodeForm : ScaledForm
 {
     readonly string _name, _code;
     readonly TaskCompletionSource<bool> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly PillButton _match = new("Codes match", primary: true);
+    readonly PillButton _cancel = new("Cancel");
     string _status = "Waiting for them to accept…";
 
     /// <summary>True once "Codes match" is clicked; false on Cancel or close.</summary>
@@ -284,19 +290,22 @@ sealed class CodeForm : Form
         _name = name;
         _code = code;
         FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.CenterScreen;
+        StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = false;
         BackColor = Ui.Base;
-        int S(int v) => LogicalToDeviceUnits(v);
-        ClientSize = new Size(S(360), S(240));
-        var cancel = new PillButton("Cancel");
-        _match.SetBounds(S(24), S(188), S(152), S(32));
-        cancel.SetBounds(S(184), S(188), S(152), S(32));
         _match.Click += (_, _) => { _answer.TrySetResult(true); _status = "Waiting for them to accept…"; _match.Enabled = false; Invalidate(); };
-        cancel.Click += (_, _) => { _answer.TrySetResult(false); Close(); };
+        _cancel.Click += (_, _) => { _answer.TrySetResult(false); Close(); };
         FormClosed += (_, _) => _answer.TrySetResult(false);
-        Controls.AddRange([_match, cancel]);
+        Controls.AddRange([_match, _cancel]);
+    }
+
+    protected override Size Wanted(Size room) => new(S(360), S(240));
+
+    protected override void LayOut()
+    {
+        _match.SetBounds(S(24), S(188), S(152), S(32));
+        _cancel.SetBounds(S(184), S(188), S(152), S(32));
     }
 
     public void SetStatus(string text) { _status = text; Invalidate(); }
@@ -314,12 +323,12 @@ sealed class CodeForm : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        int S(int v) => LogicalToDeviceUnits(v);
         e.Graphics.Clear(Ui.Base);
-        Ui.DrawText(e.Graphics, $"Pair with {_name}", Ui.Subtitle, new Rectangle(S(24), S(20), S(312), S(30)), Ui.Text);
-        Ui.DrawText(e.Graphics, $"{_name} shows a code too. Continue only if it's this one:", Ui.Body,
-            new Rectangle(S(24), S(54), S(312), S(40)), Ui.TextSecondary);
-        Ui.DrawText(e.Graphics, _code, Ui.Title, new Rectangle(S(24), S(100), S(312), S(44)), Ui.Text);
-        Ui.DrawText(e.Graphics, _status, Ui.Caption, new Rectangle(S(24), S(152), S(312), S(22)), Ui.TextSecondary);
+        Ui.DrawText(e.Graphics, $"Pair with {_name}", Ui.Subtitle(Dpi), new Rectangle(S(24), S(20), S(312), S(30)), Ui.Text);
+        Ui.DrawWrapped(e.Graphics, $"{_name} shows a code too. Continue only if it's this one:", Ui.Body(Dpi),
+            new Rectangle(S(24), S(54), S(312), S(42)), Ui.TextSecondary,
+            TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        Ui.DrawText(e.Graphics, _code, Ui.Title(Dpi), new Rectangle(S(24), S(100), S(312), S(44)), Ui.Text);
+        Ui.DrawText(e.Graphics, _status, Ui.Caption(Dpi), new Rectangle(S(24), S(152), S(312), S(22)), Ui.TextSecondary);
     }
 }

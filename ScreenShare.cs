@@ -176,13 +176,15 @@ static class ScreenShare
 }
 
 /// <summary>While you're sharing: a small bar at the top of the screen with Stop. Left out of what they see.</summary>
-sealed class SharingBar : Form
+sealed class SharingBar : ScaledForm
 {
     readonly PillButton _stop = new("Stop");
     readonly System.Windows.Forms.Timer _noShow = new() { Interval = 60_000 };
+    readonly Rectangle _area;
 
     public SharingBar(Rectangle area)
     {
+        _area = area;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -191,16 +193,20 @@ sealed class SharingBar : Form
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         _stop.Click += (_, _) => ScreenShare.Stop();
         Controls.Add(_stop);
-        int w = S(380), h = S(44);
-        Bounds = new Rectangle(area.Left + (area.Width - w) / 2, area.Top + S(8), w, h);
-        _stop.SetBounds(w - S(96), S(6), S(88), S(32));
         ScreenShare.Changed += OnChanged;
         // Nobody opened it within a minute: stop offering.
         _noShow.Tick += (_, _) => { _noShow.Stop(); if (!ScreenShare.WasWatched) ScreenShare.Stop(); };
         _noShow.Start();
     }
 
-    int S(int v) => LogicalToDeviceUnits(v);
+    // At the top of the screen being shown, and it stays there.
+    protected override ScreenInfo HomeScreen => ScreenInfo.At(_area);
+    protected override bool Pinned => true;
+    protected override int Gap => 8;
+    protected override Size Wanted(Size room) => new(S(380), S(44));
+    protected override Point PlaceOn(ScreenInfo s, Size size) => new(s.Work.Left + (s.Work.Width - size.Width) / 2, s.Work.Top + S(8));
+    protected override void LayOut() => _stop.SetBounds(Width - S(96), S(6), S(88), S(32));
+
     protected override bool ShowWithoutActivation => true;
 
     protected override void OnHandleCreated(EventArgs e)
@@ -227,7 +233,7 @@ sealed class SharingBar : Form
         g.FillEllipse(Brushes.White, S(14), (Height - S(10)) / 2, S(10), S(10));
         var who = ScreenShare.ViewerName ?? "them";
         var text = ScreenShare.Watching ? $"{who} is watching your screen" : $"Waiting for {who} to watch…";
-        Ui.DrawText(g, text, Ui.BodyStrong, new Rectangle(S(34), 0, _stop.Left - S(40), Height), Color.White);
+        Ui.DrawText(g, text, Ui.BodyStrong(Dpi), new Rectangle(S(34), 0, _stop.Left - S(40), Height), Color.White);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -241,7 +247,7 @@ sealed class SharingBar : Form
 }
 
 /// <summary>Watching a colleague's screen: frames pulled from their PC, fitted to the window.</summary>
-sealed class ScreenViewer : Form
+sealed class ScreenViewer : ScaledForm
 {
     readonly ScreenOffer _offer;
     readonly Identity _id;
@@ -261,10 +267,14 @@ sealed class ScreenViewer : Form
         StartPosition = FormStartPosition.Manual;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Bounds = new Rectangle(wa.Left + wa.Width / 8, wa.Top + wa.Height / 8, wa.Width * 3 / 4, wa.Height * 3 / 4);
         KeyPreview = true;
     }
+
+    // Three quarters of the screen to start with; after that it has the size you give it.
+    protected override bool Resizable => true;
+    protected override int Gap => 0;
+    protected override Size Wanted(Size room) =>
+        Given.IsEmpty ? new(room.Width * 3 / 4, room.Height * 3 / 4) : new(Math.Min(Width, room.Width), Math.Min(Height, room.Height));
 
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -345,7 +355,7 @@ sealed class ScreenViewer : Form
         var fit = new Size((int)(picture.Width * scale), (int)(picture.Height * scale));
         var dw = area.Width - fit.Width;
         var dh = area.Height - fit.Height;
-        Bounds = new Rectangle(Left + dw / 2, Top + dh / 2, Width - dw, Height - dh);
+        PlaceAt(new Rectangle(Left + dw / 2, Top + dh / 2, Width - dw, Height - dh));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -354,7 +364,7 @@ sealed class ScreenViewer : Form
         g.Clear(Color.Black);
         if (_frame == null)
         {
-            Ui.DrawText(g, _status, Ui.Subtitle, ClientRectangle, Color.FromArgb(200, 200, 200),
+            Ui.DrawText(g, _status, Ui.Subtitle(Dpi), ClientRectangle, Color.FromArgb(200, 200, 200),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }

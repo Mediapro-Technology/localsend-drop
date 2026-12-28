@@ -9,7 +9,7 @@ namespace LocalSendDrop;
 /// wide when a file comes near, and gobbles what you sent once the panel closes.
 /// A layered window with per-pixel alpha, so only the creature itself catches the mouse.
 /// </summary>
-sealed class Mouth : Form
+sealed class Mouth : ExactForm
 {
     /// <summary>One frame: how wide the mouth is, the food on its way in, the mood.</summary>
     /// <param name="Hide">0 = at home, 1 = ducked out of sight behind the edge (negative pops out a bit).</param>
@@ -72,16 +72,20 @@ sealed class Mouth : Form
         }
     }
 
-    float Scale_ => DeviceDpi / 96f;
+    // The scale of the screen it lives on; the window's own can lag behind while it is being moved there.
+    int _dpi = ScreenInfo.DropZone.Dpi;
+    float Scale_ => _dpi / 96f;
 
     /// <summary>Moves to the chosen corner (or the top centre) and shows, mouth closed (or gulping).</summary>
     public void Place()
     {
         if (_pulling || _retracting) return;
-        var screen = Settings.Current.TargetScreen.Bounds;
+        var home = ScreenInfo.DropZone;
+        var screen = home.Bounds;
+        _dpi = home.Dpi;
         var st = Settings.Current;
         var size = (int)(Canvas * Scale_);
-        Bounds = new Rectangle(st.ZoneX(screen, size, 0), st.Bottom ? screen.Bottom - size : screen.Top, size, size);
+        PlaceAt(new Rectangle(st.ZoneX(screen, size, 0), st.Bottom ? screen.Bottom - size : screen.Top, size, size));
         if (!Visible) Show();
         Ui.KeepOnTop(Handle);
         _blink.Start();
@@ -467,7 +471,7 @@ sealed class Mouth : Form
         var pad = (int)(headR * 2.4f);
         var box = Rectangle.FromLTRB((int)spine.Min(p => p.X) - pad, (int)spine.Min(p => p.Y) - pad,
             (int)spine.Max(p => p.X) + pad, (int)spine.Max(p => p.Y) + pad);
-        box.Intersect(Settings.Current.TargetScreen.Bounds);
+        box.Intersect(ScreenInfo.DropZone.Bounds);
         if (box.Width <= 0 || box.Height <= 0) return null;
 
         var bmp = new Bitmap(box.Width, box.Height, PixelFormat.Format32bppArgb);

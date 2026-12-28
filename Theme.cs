@@ -188,19 +188,29 @@ static class Ui
     static string SmallFace => Classic ? "Segoe UI" : Pick("Segoe UI Variable Small", "Segoe UI");
     static string IconFace => Classic ? Pick("Segoe MDL2 Assets", "Segoe Fluent Icons") : Pick("Segoe Fluent Icons", "Segoe MDL2 Assets");
 
-    static readonly Dictionary<(string, float), Font> Fonts = [];
-    static Font Get(string face, float pt)
+    static readonly Dictionary<(string, int), Font> Fonts = [];
+
+    /// <summary>
+    /// A font for a window at a scale (96 = 100%). In pixels, not points: Windows Forms turns points into pixels with
+    /// the scale the main monitor had when the app started, which is not the scale of the window it's drawn in.
+    /// </summary>
+    static Font Get(string face, float pt, int dpi)
     {
-        if (!Fonts.TryGetValue((face, pt), out var f)) Fonts[(face, pt)] = f = new Font(face, pt);
+        var px = Math.Max(1, (int)Math.Ceiling(pt * dpi / 72 - 0.01f));
+        if (!Fonts.TryGetValue((face, px), out var f))
+            Fonts[(face, px)] = f = new Font(face, px - 0.01f, GraphicsUnit.Pixel);   // just under, or the text drawing rounds it up a pixel
         return f;
     }
 
-    public static Font Caption => Get(SmallFace, 9f);          // 12 px
-    public static Font Body => Get(TextFace, 10.5f);           // 14 px
-    public static Font BodyStrong => Get(TextStrongFace, 10.5f);
-    public static Font Subtitle => Get(DisplayFace, 15f);      // 20 px
-    public static Font Title => Get(DisplayFace, 21f);         // 28 px
-    public static Font Icon(float pt = 12f) => Get(IconFace, pt);
+    public static Font Caption(int dpi) => Get(SmallFace, 9f, dpi);          // 12 px at 100%
+    public static Font Body(int dpi) => Get(TextFace, 10.5f, dpi);           // 14 px
+    public static Font BodyStrong(int dpi) => Get(TextStrongFace, 10.5f, dpi);
+    public static Font Subtitle(int dpi) => Get(DisplayFace, 15f, dpi);      // 20 px
+    public static Font Title(int dpi) => Get(DisplayFace, 21f, dpi);         // 28 px
+    static Font Icon(float pt, int dpi) => Get(IconFace, pt, dpi);
+
+    /// <summary>The scale a control is drawn at: its window's (see <see cref="ScaledForm"/>).</summary>
+    public static int DpiOf(Control c) => c.TopLevelControl is ScaledForm f ? f.Dpi : c.DeviceDpi;
 
     // Segoe Fluent Icons code points
     public const string GlyphPc = "", GlyphPhone = "", GlyphGlobe = "", GlyphServer = "";
@@ -214,14 +224,23 @@ static class Ui
     /// <summary>A right-click menu drawn like Windows 11's (rounded, themed).</summary>
     public static ContextMenuStrip Menu()
     {
-        var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Font = Body, Padding = new Padding(4) };
+        var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Padding = new Padding(4) };
         menu.Opening += (_, _) =>
         {
+            // The scale of the window it opens from; from the tray, that of the screen under the pointer.
+            SetFont(menu, Body(menu.SourceControl is { } from ? DpiOf(from) : ScreenInfo.At(Cursor.Position).Dpi));
             menu.BackColor = Flyout;
             foreach (ToolStripItem i in menu.Items) { i.ForeColor = Text; i.Padding = new Padding(4, 6, 4, 6); }
         };
         menu.Opened += (_, _) => Chrome(menu.Handle, small: false);
         return menu;
+    }
+
+    static void SetFont(ToolStripDropDown menu, Font font)
+    {
+        menu.Font = font;
+        foreach (ToolStripItem i in menu.Items)
+            if (i is ToolStripDropDownItem { HasDropDownItems: true } sub) SetFont(sub.DropDown, font);
     }
 
     sealed class MenuRenderer : ToolStripRenderer
@@ -239,9 +258,11 @@ static class Ui
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             var r = e.TextRectangle;
+            var font = e.Item.Font;
+            Drawing?.Invoke(e.Text ?? "", font, r, TextFormatFlags.Default);
             if (e.Item is ToolStripMenuItem { Checked: true })
-                DrawIcon(e.Graphics, GlyphCheck, 9f, new Rectangle(e.Item.Width - r.Height - 8, r.Top, r.Height, r.Height), Text);
-            TextRenderer.DrawText(e.Graphics, e.Text, Body, r, e.Item.Enabled ? Text : TextTertiary,
+                DrawIcon(e.Graphics, (int)Math.Round(font.Size * 96 / 14), GlyphCheck, 9f, new Rectangle(e.Item.Width - r.Height - 8, r.Top, r.Height, r.Height), Text);
+            TextRenderer.DrawText(e.Graphics, e.Text, font, r, e.Item.Enabled ? Text : TextTertiary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
@@ -323,12 +344,22 @@ static class Ui
         g.DrawPath(pen, p);
     }
 
+    /// <summary>Hears of every text drawn. For the tests and --window-check, which look for text that doesn't fit its box.</summary>
+    internal static Action<string, Font, Rectangle, TextFormatFlags>? Drawing;
+
     public static void DrawText(Graphics g, string text, Font font, Rectangle r, Color c,
         TextFormatFlags extra = TextFormatFlags.Left | TextFormatFlags.VerticalCenter) =>
-        TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        DrawWrapped(g, text, font, r, c, extra | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
 
-    public static void DrawIcon(Graphics g, string glyph, float pt, Rectangle r, Color c) =>
-        TextRenderer.DrawText(g, glyph, Icon(pt), r, c,
+    /// <summary>Text with exactly these flags (WordBreak for more than one line).</summary>
+    public static void DrawWrapped(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags flags)
+    {
+        Drawing?.Invoke(text, font, r, flags);
+        TextRenderer.DrawText(g, text, font, r, c, flags);
+    }
+
+    public static void DrawIcon(Graphics g, int dpi, string glyph, float pt, Rectangle r, Color c) =>
+        TextRenderer.DrawText(g, glyph, Icon(pt, dpi), r, c,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
 
     /// <summary>Windows 11 progress bar: thin track, 3 px rounded fill.</summary>
@@ -388,8 +419,13 @@ abstract class Drawn : Control
         Ui.OnChange(this, Invalidate);
     }
 
-    protected float Scale_ => DeviceDpi / 96f;
-    protected int S(int v) => (int)Math.Round(v * DeviceDpi / 96.0);
+    /// <summary>The scale of the window it's in (96 = 100%).</summary>
+    protected int Dpi => Ui.DpiOf(this);
+    protected float Scale_ => Dpi / 96f;
+    protected int S(int v) => WindowFit.Scale(v, Dpi);
+
+    /// <summary>The window's scale may have changed: sizes and fonts that were set, not drawn, are set again.</summary>
+    public virtual void ScaleChanged() => Invalidate();
     protected Color Surface => Parent is Drawn d ? d.BackFill : Parent?.BackColor ?? Ui.Base;
 
     /// <summary>
@@ -448,7 +484,7 @@ sealed class PillButton : Drawn
         }
         FocusRect(g, ClientRectangle, radius);
         var fg = Primary ? Ui.TextOnAccent : Pressed ? Ui.TextSecondary : Ui.Text;
-        Ui.DrawText(g, Text, Ui.Body, ClientRectangle, Enabled ? fg : Ui.TextTertiary,
+        Ui.DrawText(g, Text, Ui.Body(Dpi), ClientRectangle, Enabled ? fg : Ui.TextTertiary,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
@@ -469,7 +505,7 @@ sealed class LinkText : Drawn
     protected override void OnPaint(PaintEventArgs e)
     {
         PaintBack(e.Graphics);
-        Ui.DrawText(e.Graphics, Text, Ui.Body, ClientRectangle, !Enabled ? Ui.TextTertiary : Pressed ? Ui.TextSecondary : Ui.AccentText);
+        Ui.DrawText(e.Graphics, Text, Ui.Body(Dpi), ClientRectangle, !Enabled ? Ui.TextTertiary : Pressed ? Ui.TextSecondary : Ui.AccentText);
         if (Hot && Enabled)
         {
             var w = Math.Min(Width, Measure().Width);
@@ -478,5 +514,5 @@ sealed class LinkText : Drawn
         }
     }
 
-    public Size Measure() => TextRenderer.MeasureText(Text, Ui.Body, Size.Empty, TextFormatFlags.NoPadding);
+    public Size Measure() => TextRenderer.MeasureText(Text, Ui.Body(Dpi), Size.Empty, TextFormatFlags.NoPadding);
 }

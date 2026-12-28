@@ -7,7 +7,7 @@ namespace LocalSendDrop;
 /// details, and action buttons. Asks to accept, shows progress, then offers to open
 /// what arrived. Replaces LocalSend's own window.
 /// </summary>
-sealed class IncomingCard : Form
+sealed class IncomingCard : ScaledForm
 {
     readonly PillButton _primary = new("", primary: true);
     readonly PillButton _secondary = new("");
@@ -62,6 +62,7 @@ sealed class IncomingCard : Form
         onTop.Start();
         Controls.AddRange([_primary, _secondary, _message]);
         // The card never takes focus by itself; clicking the text activates it so Ctrl+C works.
+        _message.HandleCreated += (_, _) => ThemeMessage();
         _message.MouseDown += (_, _) => { if (!ContainsFocus) { Activate(); _message.Focus(); } };
         _copiedTimer.Tick += (_, _) => { _copiedTimer.Stop(); _copied = false; Invalidate(_copy); };
         Ui.OnChange(this, () => { BackColor = Ui.Flyout; ThemeMessage(); Ui.Chrome(Handle); Invalidate(true); });
@@ -88,8 +89,6 @@ sealed class IncomingCard : Form
         Ui.Chrome(Handle);
     }
 
-    int S(int v) => LogicalToDeviceUnits(v);
-
     /// <summary>From a background callback: does nothing if the card is gone (BeginInvoke would throw on a pool thread and end the app).</summary>
     void Post(Action a)
     {
@@ -102,7 +101,7 @@ sealed class IncomingCard : Form
         // A TextBox can't be see-through, so on Glass it sits in a solid bubble instead.
         _message.BackColor = Glass ? Ui.Solid(Ui.Card) : Ui.Flyout;
         _message.ForeColor = Ui.TextSecondary;
-        _message.Font = Ui.Body;
+        _message.Font = Ui.Body(Dpi);
         if (_message.IsHandleCreated) Ui.ThemeScrollbars(_message);
     }
 
@@ -111,10 +110,42 @@ sealed class IncomingCard : Form
 
     const int W = 364, Pad = 16, HeaderH = 40, LineH = 20, ThumbH = 72, CopyW = 32, MaxMessageLines = 6;
 
+    // It opens by the drop zone, and stays there.
+    protected override ScreenInfo HomeScreen => ScreenInfo.DropZone;
+    protected override bool Pinned => true;
+    protected override int Gap => 12;
+    protected override Point PlaceOn(ScreenInfo s, Size size)
+    {
+        var st = Settings.Current;
+        var m = S(Gap);
+        return new(st.ZoneX(s.Work, size.Width, m), st.Bottom ? s.Work.Bottom - size.Height - m : s.Work.Top + m);
+    }
+
+    string? _primaryText, _secondaryText;
+
     /// <summary>Lays out the card for the current state and shows it.</summary>
     void Arrange(string? primary, string? secondary)
     {
         _autoHide.Stop();
+        (_primaryText, _secondaryText) = (primary, secondary);
+        Refit(HomeScreen, null);
+        if (!Visible)
+        {
+            // Glass: blur what's behind, with room for the card to grow while it's open.
+            var bottom = Settings.Current.Bottom;
+            var room = S(640);
+            Effects.Capture(this, new Rectangle(Left, bottom ? Bottom - room : Top, Width, room));
+            Show();
+            Effects.Show(this, bottom ? S(12) : -S(12));
+        }
+        Ui.KeepOnTop(Handle);
+        Invalidate();
+    }
+
+    /// <summary>Places everything for the current state; the card is as tall as that needs.</summary>
+    protected override Size Wanted(Size room)
+    {
+        var (primary, secondary) = (_primaryText, _secondaryText);
         int w = S(W), pad = S(Pad);
         var y = S(HeaderH) + S(22);                       // title
         if (_thumbs.Count > 0) y += S(ThumbH + 8);
@@ -124,6 +155,7 @@ sealed class IncomingCard : Form
         if (_copyText != null)
         {
             // Room for the text, wrapped, up to MaxMessageLines; it scrolls past that.
+            _message.Font = Ui.Body(Dpi);
             var inset = BubbleInset;
             var tw = w - 2 * pad - S(CopyW + 8) - 2 * inset.Width;
             var lineH = _message.Font.Height;
@@ -133,8 +165,8 @@ sealed class IncomingCard : Form
             var th = Math.Min(lines, MaxMessageLines) * lineH;
             _message.ScrollBars = lines > MaxMessageLines ? ScrollBars.Vertical : ScrollBars.None;
             _message.SetBounds(pad + inset.Width, y + S(2) + inset.Height, tw, th);
-            _message.Text = _copyText.Replace("\r\n", "\n").Replace("\n", "\r\n");
-            _message.Select(0, 0);
+            var text = _copyText.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            if (_message.Text != text) { _message.Text = text; _message.Select(0, 0); }
             _copy = new Rectangle(w - pad - S(CopyW), y, S(CopyW), S(CopyW));
             y += Math.Max(th + S(4) + 2 * inset.Height, S(CopyW));
         }
@@ -159,22 +191,8 @@ sealed class IncomingCard : Form
             y += bh;
         }
         y += pad;
-
-        var wa = Settings.Current.TargetScreen.WorkingArea;
-        var st = Settings.Current;
-        var m = S(12);
-        Bounds = new Rectangle(st.ZoneX(wa, w, m), st.Bottom ? wa.Bottom - y - m : wa.Top + m, w, y);
         _close = new Rectangle(w - S(40), S(8), S(32), S(32));
-        if (!Visible)
-        {
-            // Glass: blur what's behind, with room for the card to grow while it's open.
-            var room = S(640);
-            Effects.Capture(this, new Rectangle(Left, st.Bottom ? Bottom - room : Top, Width, room));
-            Show();
-            Effects.Show(this, st.Bottom ? S(12) : -S(12));
-        }
-        Ui.KeepOnTop(Handle);
-        Invalidate();
+        return new(w, y);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -185,12 +203,12 @@ sealed class IncomingCard : Form
 
         // Notification header: app icon and name, close button.
         if (_appIcon != null) g.DrawIcon(_appIcon, new Rectangle(pad, S(14), S(16), S(16)));
-        Ui.DrawText(g, "LocalSend Drop", Ui.Caption, new Rectangle(pad + S(24), S(12), S(200), S(20)), Ui.TextSecondary);
+        Ui.DrawText(g, "LocalSend Drop", Ui.Caption(Dpi), new Rectangle(pad + S(24), S(12), S(200), S(20)), Ui.TextSecondary);
         if (_closeHot) Ui.FillRound(g, Ui.SubtleHover, _close, S(4));
-        Ui.DrawIcon(g, Ui.GlyphClose, 9f, _close, Ui.TextSecondary);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphClose, 9f, _close, Ui.TextSecondary);
 
         var y = S(HeaderH);
-        Ui.DrawText(g, _title, Ui.BodyStrong, new Rectangle(pad, y, w - 2 * pad, S(22)), _error ? Ui.Error : Ui.Text);
+        Ui.DrawText(g, _title, Ui.BodyStrong(Dpi), new Rectangle(pad, y, w - 2 * pad, S(22)), _error ? Ui.Error : Ui.Text);
         y += S(22);
         if (_thumbs.Count > 0)
         {
@@ -216,7 +234,7 @@ sealed class IncomingCard : Form
         }
         foreach (var line in _lines)
         {
-            Ui.DrawText(g, line, Ui.Body, new Rectangle(pad, y, w - 2 * pad, S(LineH)), Ui.TextSecondary);
+            Ui.DrawText(g, line, Ui.Body(Dpi), new Rectangle(pad, y, w - 2 * pad, S(LineH)), Ui.TextSecondary);
             y += S(LineH);
         }
         if (_copyText != null)
@@ -224,16 +242,16 @@ sealed class IncomingCard : Form
             if (Glass)
                 Ui.FillRound(g, _message.BackColor, Rectangle.Inflate(_message.Bounds, BubbleInset.Width, BubbleInset.Height), S(4));
             if (_copyHot) Ui.FillRound(g, Ui.SubtleHover, _copy, S(4));
-            Ui.DrawIcon(g, _copied ? Ui.GlyphCheck : Ui.GlyphCopy, 11f, _copy, _copied ? Ui.Success : Ui.TextSecondary);
+            Ui.DrawIcon(g, Dpi, _copied ? Ui.GlyphCheck : Ui.GlyphCopy, 11f, _copy, _copied ? Ui.Success : Ui.TextSecondary);
             y = Math.Max(_message.Bottom + S(2) + BubbleInset.Height, _copy.Bottom);
         }
         if (_caption.Length > 0)
         {
-            Ui.DrawText(g, _caption, Ui.Caption, new Rectangle(pad, y, w - 2 * pad, S(LineH)),
+            Ui.DrawText(g, _caption, Ui.Caption(Dpi), new Rectangle(pad, y, w - 2 * pad, S(LineH)),
                 _done ? Ui.Success : Ui.TextSecondary);
             y += S(LineH);
         }
-        if (_fraction >= 0) Ui.Progress(g, new Rectangle(pad, y + S(4), w - 2 * pad, S(6)), _fraction, DeviceDpi / 96f);
+        if (_fraction >= 0) Ui.Progress(g, new Rectangle(pad, y + S(4), w - 2 * pad, S(6)), _fraction, Dpi / 96f);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -476,7 +494,7 @@ sealed class IncomingCard : Form
 }
 
 /// <summary>A one-field dialog in the same style (used for PINs).</summary>
-sealed class PromptForm : Form
+sealed class PromptForm : ScaledForm
 {
     /// <param name="allowEmpty">If true, an empty answer is "" (only Cancel gives null).</param>
     public static string? Ask(string title, string hint, string action, string initial = "", bool allowEmpty = false)
@@ -488,27 +506,23 @@ sealed class PromptForm : Form
     }
 
     readonly TextField _box = new();
+    readonly PillButton _ok, _cancel;
     readonly string _title, _hint;
 
-    PromptForm(string title, string hint, string action)
+    internal PromptForm(string title, string hint, string action)
     {
         _title = title;
         _hint = hint;
         FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.CenterScreen;
+        StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = false;
         BackColor = Ui.Base;
-        int S(int v) => LogicalToDeviceUnits(v);
-        ClientSize = new Size(S(360), S(200));
-        _box.SetBounds(S(24), S(92), S(312), S(32));
-        var ok = new PillButton(action, primary: true);
-        var cancel = new PillButton("Cancel");
-        ok.SetBounds(S(24), S(148), S(152), S(32));
-        cancel.SetBounds(S(184), S(148), S(152), S(32));
-        ok.Click += (_, _) => { DialogResult = DialogResult.OK; };
-        cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; };
-        Controls.AddRange([_box, ok, cancel]);
+        _ok = new PillButton(action, primary: true);
+        _cancel = new PillButton("Cancel");
+        _ok.Click += (_, _) => { DialogResult = DialogResult.OK; };
+        _cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; };
+        Controls.AddRange([_box, _ok, _cancel]);
         KeyPreview = true;
         KeyDown += (_, e) =>
         {
@@ -516,6 +530,15 @@ sealed class PromptForm : Form
             if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel;
         };
         Shown += (_, _) => _box.Focus();
+    }
+
+    protected override Size Wanted(Size room) => new(S(360), S(200));
+
+    protected override void LayOut()
+    {
+        _box.SetBounds(S(24), S(92), S(312), S(32));
+        _ok.SetBounds(S(24), S(148), S(152), S(32));
+        _cancel.SetBounds(S(184), S(148), S(152), S(32));
     }
 
     protected override CreateParams CreateParams
@@ -531,9 +554,8 @@ sealed class PromptForm : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        int S(int v) => LogicalToDeviceUnits(v);
         e.Graphics.Clear(Ui.Base);
-        Ui.DrawText(e.Graphics, _title, Ui.Subtitle, new Rectangle(S(24), S(20), S(312), S(30)), Ui.Text);
-        Ui.DrawText(e.Graphics, _hint, Ui.Body, new Rectangle(S(24), S(54), S(312), S(22)), Ui.TextSecondary);
+        Ui.DrawText(e.Graphics, _title, Ui.Subtitle(Dpi), new Rectangle(S(24), S(20), S(312), S(30)), Ui.Text);
+        Ui.DrawText(e.Graphics, _hint, Ui.Body(Dpi), new Rectangle(S(24), S(54), S(312), S(22)), Ui.TextSecondary);
     }
 }

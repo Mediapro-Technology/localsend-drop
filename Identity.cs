@@ -121,11 +121,41 @@ sealed class Settings
 
     static Settings Load()
     {
+        string json;
+        try { json = File.ReadAllText(FilePath); } catch { json = ""; }
+        return Parse(json);
+    }
+
+    /// <summary>Settings from their file's text; whatever is wrong with it, they can be used.</summary>
+    internal static Settings Parse(string json)
+    {
         Settings s;
-        try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        try { s = JsonSerializer.Deserialize<Settings>(json) ?? new(); }
         catch { s = new(); }
+        s.Tidy();
         s.MigrateZones();
         return s;
+    }
+
+    /// <summary>
+    /// A damaged or hand-edited file must not keep a window from opening: a value we don't know becomes the default,
+    /// a missing list an empty one.
+    /// </summary>
+    internal void Tidy()
+    {
+        if (Corner is not ("TopLeft" or "TopRight" or "BottomLeft" or "BottomRight" or "TopCenter")) Corner = "TopLeft";
+        if (ZoneStyle is not ("Strip" or "Mouth")) ZoneStyle = "Strip";
+        if (ReceiveMode is not ("ask" or "known" or "all")) ReceiveMode = "ask";
+        Theme ??= "Windows11";
+        OpenDelay = Math.Clamp(OpenDelay, 0, 10_000);
+        Nicknames ??= [];
+        Groups = [.. (Groups ?? []).Where(g => g is { Name: not null, Members: not null })];
+        Favorites ??= [];
+        Trusted ??= [];
+        PeerSize ??= [];
+        Paired = [.. (Paired ?? []).Where(p => p is { Fingerprint: not null })];
+        Zones = [.. (Zones ?? []).Where(z => z is { Peer: not null })];
+        Crossing = (Crossing ?? new()).Sanitized();
     }
 
     /// <summary>Pairings made before zones existed become a full-span zone on their old edge.</summary>

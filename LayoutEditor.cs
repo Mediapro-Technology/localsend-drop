@@ -115,6 +115,7 @@ sealed class LayoutEditor : Drawn
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Reload(); }
     protected override void OnResize(EventArgs e) { base.OnResize(e); Reload(); }
+    public override void ScaleChanged() { if (IsHandleCreated) Reload(); base.ScaleChanged(); }
 
     /// <summary>The layout as saved: places the other PC where the saved zones say, or to the right of this PC.</summary>
     public void Reload()
@@ -256,7 +257,7 @@ sealed class LayoutEditor : Drawn
         }
         if (_peer.Count == 0)
             Ui.DrawText(g, _peerFingerprint == "" ? "Pair another PC to arrange screens" : "Waiting for the other PC to connect",
-                Ui.Caption, ClientRectangle, Ui.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Ui.Caption(Dpi), ClientRectangle, Ui.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
     void DrawTile(Graphics g, LayoutTile t, bool peer)
@@ -266,7 +267,7 @@ sealed class LayoutEditor : Drawn
         Ui.StrokeRound(g, peer ? Ui.Accent : Ui.StrongStroke, r, S(3), peer ? 2 * Scale_ : Scale_);
         var count = (peer ? _peer : _mine).Count;
         var label = peer ? (count > 1 ? $"{_peerName} {t.Display + 1}" : _peerName) : (count > 1 ? $"This PC {t.Display + 1}" : "This PC");
-        Ui.DrawText(g, label, Ui.Caption, r, peer ? Ui.Text : Ui.TextSecondary,
+        Ui.DrawText(g, label, Ui.Caption(Dpi), r, peer ? Ui.Text : Ui.TextSecondary,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 }

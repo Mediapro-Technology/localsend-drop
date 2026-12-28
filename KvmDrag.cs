@@ -309,7 +309,7 @@ static class KvmDrag
 /// there. When a file drag reaches it, it holds the file list and the drag image,
 /// so the drag can be carried to the PC on the other side.
 /// </summary>
-sealed class DropStrip : Form
+sealed class DropStrip : ExactForm
 {
     public sealed record Held(List<string> Paths, Bitmap? Image, Point Offset);
 
@@ -362,7 +362,7 @@ sealed class DropStrip : Form
             _ => new Rectangle(desk.Left, desk.Bottom - 2, desk.Width, 2),
         };
         if (Visible && Bounds == b) return;
-        Bounds = b;
+        PlaceAt(b);
         if (!Visible) Show();
         Ui.KeepOnTop(Handle);
     }
@@ -376,7 +376,7 @@ sealed class DropStrip : Form
 }
 
 /// <summary>A tiny invisible window under the pointer that a drag starts from.</summary>
-sealed class GrabWindow : Form
+sealed class GrabWindow : ExactForm
 {
     public GrabWindow()
     {
@@ -389,7 +389,7 @@ sealed class GrabWindow : Form
         Size = new Size(32, 32);
     }
 
-    public void PlaceAt(Point p) => Bounds = new Rectangle(p.X - 16, p.Y - 16, 32, 32);
+    public void PlaceAt(Point p) => PlaceAt(new Rectangle(p.X - 16, p.Y - 16, 32, 32));
 
     protected override bool ShowWithoutActivation => true;
 

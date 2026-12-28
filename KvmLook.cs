@@ -160,7 +160,7 @@ static class KvmLook
     // ---- windows ----
 
     /// <summary>A click-through top-most window that never takes focus.</summary>
-    class OverlayForm : Form
+    class OverlayForm : ExactForm
     {
         public OverlayForm()
         {
@@ -192,7 +192,7 @@ static class KvmLook
             if (rect is { } r && r != _rect)
             {
                 _rect = r;
-                Bounds = r;
+                PlaceAt(r);
             }
             _level += (target - _level) * 0.35;
             if (target == 0 && _level < 0.02) _level = 0;
@@ -218,7 +218,7 @@ static class KvmLook
             _ms = ms;
             BackColor = Color.Magenta;
             TransparencyKey = Color.Magenta;
-            Bounds = new Rectangle(at.X - Size / 2, at.Y - Size / 2, Size, Size);
+            PlaceAt(new Rectangle(at.X - Size / 2, at.Y - Size / 2, Size, Size));
             DoubleBuffered = true;
             _t.Tick += (_, _) =>
             {

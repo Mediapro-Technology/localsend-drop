@@ -7,7 +7,7 @@ namespace LocalSendDrop;
 /// Shows the QR code for a share. The link works while this window is open; closing
 /// it (or Stop sharing) ends the share.
 /// </summary>
-sealed class QrForm : Form
+sealed class QrForm : ScaledForm
 {
     readonly QrShare.Share _share;
     readonly string _url;
@@ -66,20 +66,22 @@ sealed class QrForm : Form
         base.OnFormClosed(e);
     }
 
-    int S(int v) => LogicalToDeviceUnits(v);
     const int W = 380, H = 560, Qr = 280;
 
-    protected override void OnLoad(EventArgs e)
+    protected override Size Wanted(Size room) => new(S(W), S(H));
+
+    protected override void LayOut()
     {
-        base.OnLoad(e);
-        int w = S(W), h = S(H), pad = S(24);
-        ClientSize = new Size(w, h);
+        int w = ClientSize.Width, h = ClientSize.Height, pad = S(24);
         var bw = (w - 2 * pad - S(8)) / 2;
         _copy.SetBounds(pad, h - pad - S(32), bw, S(32));
         _stop.SetBounds(pad + bw + S(8), h - pad - S(32), bw, S(32));
         _close = new Rectangle(w - S(48), S(16), S(32), S(32));
-        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Location = new Point(wa.Left + (wa.Width - w) / 2, wa.Top + (wa.Height - h) / 2);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
         Effects.Show(this, S(10));
     }
 
@@ -99,7 +101,7 @@ sealed class QrForm : Form
         var g = e.Graphics;
         g.Clear(Ui.Base);
         int w = ClientSize.Width, pad = S(24);
-        Ui.DrawText(g, _share.Upload ? "Scan to send files here" : "Scan to download", Ui.Subtitle, new Rectangle(pad, S(20), w - pad - S(56), S(28)), Ui.Text);
+        Ui.DrawText(g, _share.Upload ? "Scan to send files here" : "Scan to download", Ui.Subtitle(Dpi), new Rectangle(pad, S(19), w - pad - S(56), S(30)), Ui.Text);
         var what = _share.Items.Count switch
         {
             0 => "Text",
@@ -108,9 +110,9 @@ sealed class QrForm : Form
         };
         if (_share.Items.Count > 0) what += $", {IncomingCard.FormatSize(_share.Items.Sum(i => i.Size))}";
         if (_share.Upload) what = "Their files are saved to this PC without asking";
-        Ui.DrawText(g, what, Ui.Caption, new Rectangle(pad, S(50), w - 2 * pad, S(18)), Ui.TextSecondary);
+        Ui.DrawText(g, what, Ui.Caption(Dpi), new Rectangle(pad, S(50), w - 2 * pad, S(18)), Ui.TextSecondary);
         if (_closeHot) Ui.FillRound(g, Ui.SubtleHover, _close, S(4));
-        Ui.DrawIcon(g, Ui.GlyphClose, 10f, _close, Ui.Text);
+        Ui.DrawIcon(g, Dpi, Ui.GlyphClose, 10f, _close, Ui.Text);
 
         // The code itself, always dark on white: phone cameras read it best that way.
         var tile = new Rectangle((w - S(Qr)) / 2, S(84), S(Qr), S(Qr));
@@ -127,8 +129,8 @@ sealed class QrForm : Form
         }
 
         var y0 = tile.Bottom + S(16);
-        TextRenderer.DrawText(g, "Their phone needs to be on the same Wi-Fi. The link stops working when you close this.",
-            Ui.Caption, new Rectangle(pad, y0, w - 2 * pad, S(36)), Ui.TextSecondary,
+        Ui.DrawWrapped(g, "Their phone needs to be on the same Wi-Fi. The link stops working when you close this.",
+            Ui.Caption(Dpi), new Rectangle(pad, y0, w - 2 * pad, S(36)), Ui.TextSecondary,
             TextFormatFlags.WordBreak | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
         int received;
         string? last;
@@ -137,7 +139,7 @@ sealed class QrForm : Form
             ? received == 0 ? "Waiting for files" : received == 1 ? $"Received {Path.GetFileName(last)}" : $"Received {received} files"
             : _share.Downloads == 0 ? "Waiting for someone to scan it" : $"Downloaded {_share.Downloads} time{(_share.Downloads == 1 ? "" : "s")}";
         var done = _share.Upload ? received > 0 : _share.Downloads > 0;
-        Ui.DrawText(g, status, Ui.Body, new Rectangle(pad, y0 + S(42), w - 2 * pad, S(22)),
+        Ui.DrawText(g, status, Ui.Body(Dpi), new Rectangle(pad, y0 + S(42), w - 2 * pad, S(22)),
             done ? Ui.Success : Ui.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 

@@ -784,7 +784,7 @@ static class KvmLog
 /// and keys to the focused one; when that's an administrator window, a normal
 /// app's hook never sees them. With this one on top and focused, it's ours.
 /// </summary>
-sealed class CaptureWindow : Form
+sealed class CaptureWindow : ExactForm
 {
     nint _before;
 
@@ -807,7 +807,7 @@ sealed class CaptureWindow : Form
     public bool Engage(Rectangle monitor)
     {
         _before = GetForegroundWindow();
-        Bounds = monitor;
+        PlaceAt(monitor);
         if (!Visible) Show();
         Ui.KeepOnTop(Handle);
         if (SetForegroundWindow(Handle)) return true;

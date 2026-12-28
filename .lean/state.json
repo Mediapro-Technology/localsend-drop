@@ -3,6 +3,12 @@
   "blockers": [],
   "recent": [
     {
+      "date": "2026-12-28",
+      "id": "T-024",
+      "title": "Every window opens whole, at one scale, inside its screen",
+      "notes": []
+    },
+    {
       "date": "2026-12-18",
       "id": "T-022",
       "title": "The app no longer freezes or dies silently",
@@ -54,11 +60,6 @@
     {
       "date": "2026-11-20",
       "id": "T-014",
-      "notes": []
-    },
-    {
-      "date": "2026-11-20",
-      "id": "T-013",
       "notes": []
     }
   ],

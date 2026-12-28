@@ -62,11 +62,11 @@ static class Effects
         using (var tint = new SolidBrush(Ui.Dark ? Color.FromArgb(170, 16, 17, 25) : Color.FromArgb(150, 247, 248, 252)))
             g.FillRectangle(tint, 0, 0, size.Width, size.Height);
         // Light catching the top edge.
-        var glowH = Math.Max(1, Math.Min(size.Height, 90 * f.DeviceDpi / 96));
+        var glowH = Math.Max(1, Math.Min(size.Height, 90 * Ui.DpiOf(f) / 96));
         using (var glow = new LinearGradientBrush(new Rectangle(0, 0, size.Width, glowH),
                    Color.FromArgb(Ui.Dark ? 26 : 70, Color.White), Color.FromArgb(0, Color.White), LinearGradientMode.Vertical))
             g.FillRectangle(glow, 0, 0, size.Width, glowH);
-        using var edge = new Pen(Color.FromArgb(Ui.Dark ? 46 : 140, Color.White), Math.Max(1, f.DeviceDpi / 96f));
+        using var edge = new Pen(Color.FromArgb(Ui.Dark ? 46 : 140, Color.White), Math.Max(1, Ui.DpiOf(f) / 96f));
         g.DrawLine(edge, 0, 0.5f, size.Width, 0.5f);
     }
 
@@ -76,7 +76,7 @@ static class Effects
     /// </summary>
     public static void Show(Form f, int fromY)
     {
-        if (Ui.Style == Ui.Look.Windows10) return;
+        if (Still || Ui.Style == Ui.Look.Windows10) return;
         Stop(f);
         var slide = new Slide { Offset = fromY };
         Slides[f] = slide;
@@ -99,6 +99,9 @@ static class Effects
         };
         timer.Start();
     }
+
+    /// <summary>No opening animation: tests and --window-check look at windows that stay invisible.</summary>
+    internal static bool Still;
 
     sealed class Slide { public int Offset; public bool Stopped; }
     static readonly Dictionary<Form, Slide> Slides = [];

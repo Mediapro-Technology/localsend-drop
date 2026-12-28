@@ -79,6 +79,7 @@ sealed class PcList : Drawn
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); PlaceButtons(); }
+    public override void ScaleChanged() { PlaceButtons(); base.ScaleChanged(); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -86,7 +87,7 @@ sealed class PcList : Drawn
         PaintBack(g);
         if (_rows.Count == 0)
         {
-            Ui.DrawText(g, "No other PCs found. Open LocalSend Drop on the other PC, on the same network.", Ui.Caption,
+            Ui.DrawText(g, "No other PCs found. Open LocalSend Drop on the other PC, on the same network.", Ui.Caption(Dpi),
                 new Rectangle(0, 0, Width, S(48)), Ui.TextSecondary);
             return;
         }
@@ -94,8 +95,8 @@ sealed class PcList : Drawn
         for (var i = 0; i < _rows.Count; i++)
         {
             var y = i * S(52);
-            Ui.DrawText(g, _rows[i].Name, Ui.Body, new Rectangle(0, y + S(4), textW, S(22)), Ui.Text);
-            Ui.DrawText(g, _rows[i].Status, Ui.Caption, new Rectangle(0, y + S(25), textW, S(18)), Ui.TextSecondary);
+            Ui.DrawText(g, _rows[i].Name, Ui.Body(Dpi), new Rectangle(0, y + S(4), textW, S(22)), Ui.Text);
+            Ui.DrawText(g, _rows[i].Status, Ui.Caption(Dpi), new Rectangle(0, y + S(25), textW, S(18)), Ui.TextSecondary);
         }
     }
 }

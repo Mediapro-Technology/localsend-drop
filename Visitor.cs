@@ -5,7 +5,7 @@ namespace LocalSendDrop;
 /// screen to hand over what they sent, then waving and hopping off again.
 /// Click-through: it never gets in the way.
 /// </summary>
-sealed class Visitor : Form
+sealed class Visitor : ExactForm
 {
     const double Duration = 2600;   // ms, enter to exit
     readonly Color _color;
@@ -44,7 +44,8 @@ sealed class Visitor : Form
         }
     }
 
-    float Scale_ => DeviceDpi / 96f;
+    readonly ScreenInfo _home = ScreenInfo.DropZone;   // the screen it visits, and the scale to draw at
+    float Scale_ => _home.Dpi / 96f;
     int Box => (int)(220 * Scale_);
 
     protected override void OnShown(EventArgs e)
@@ -52,7 +53,7 @@ sealed class Visitor : Form
         base.OnShown(e);
         // Walk in from the screen edge next to the drop zone, to just inside it.
         var st = Settings.Current;
-        var wa = st.TargetScreen.WorkingArea;
+        var wa = _home.Work;
         var s = Scale_;
         if (st.Center)
         {
@@ -117,7 +118,7 @@ sealed class Visitor : Form
             var centre = new PointF(box / 2f, box / 2f + 14 * s);
             Mouth.Paint(g, s * 0.8f, pose, centre, angle, face: 1.2f, color: _color);
             // Whose it is, above its head.
-            var font = Ui.Caption;
+            var font = Ui.Caption(_home.Dpi);
             var size = TextRenderer.MeasureText(_name, font, Size.Empty, TextFormatFlags.NoPadding);
             var tag = new RectangleF(box / 2f - size.Width / 2f - 8 * s, centre.Y - 52 * s - size.Height, size.Width + 16 * s, size.Height + 8 * s);
             using (var path = Ui.Round(tag, tag.Height / 2))
