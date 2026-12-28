@@ -4,7 +4,9 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Logging;
 
@@ -28,6 +30,66 @@ sealed class IncomingRequest
     /// <summary>Files for a drag from a paired PC (its token): saved to <see cref="SaveRoot"/>, replacing the placeholders.</summary>
     public string? KvmDrop { get; init; }
     public string? SaveRoot { get; init; }
+}
+
+/// <summary>How much one device can make us hold. Files themselves go straight to disk and have no limit.</summary>
+static class Limits
+{
+    public const int SmallBody = 64 * 1024, TransferList = 64 << 20;
+    public const int Message = 1 << 20, Thumbnail = 100_000, Thumbnails = 8;
+    public const int ConnectionsPerDevice = 64, Connections = 512, StreamsPerConnection = 8;
+    static readonly TimeSpan BodyTime = TimeSpan.FromSeconds(60);
+
+    public static long? BodyOf(HttpRequest r) =>
+        r.Path.Equals("/api/localsend/v2/upload", StringComparison.OrdinalIgnoreCase) || r.Path.StartsWithSegments("/u") ? null
+        : r.Path.Equals("/api/localsend/v2/prepare-upload", StringComparison.OrdinalIgnoreCase) ? TransferList : SmallBody;
+
+    /// <summary>The request's JSON object; null if it isn't one. A body over the limit ends the request with 413.</summary>
+    public static async Task<JsonElement?> ReadJson(HttpContext ctx)
+    {
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        time.CancelAfter(BodyTime);
+        try
+        {
+            var body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body, cancellationToken: time.Token);
+            return body.ValueKind == JsonValueKind.Object ? body : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException and not BadHttpRequestException or OperationCanceledException) { return null; }
+    }
+
+    public static string? Str(this JsonElement o, string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    static readonly Dictionary<string, int> Open = [];
+
+    /// <summary>Closes a device's connections beyond its share, before any work is done for them.</summary>
+    public static ConnectionDelegate PerDevice(ConnectionDelegate next) => async conn =>
+    {
+        var ip = (conn.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
+        lock (Open)
+        {
+            var n = Open.GetValueOrDefault(ip);
+            if (n < ConnectionsPerDevice) Open[ip] = n + 1;
+            else { conn.Abort(); return; }
+        }
+        try { await next(conn); }
+        finally { lock (Open) if (--Open[ip] == 0) Open.Remove(ip); }
+    };
+
+    static readonly HashSet<string> Reading = [];
+
+    /// <summary>A long list of files is read one at a time per device. Null if its turn didn't come.</summary>
+    public static async Task<IDisposable?> Turn(HttpContext ctx, string ip)
+    {
+        if (ctx.Request.ContentLength <= SmallBody) return new Release(null);
+        for (var end = Environment.TickCount64 + (long)BodyTime.TotalMilliseconds; Environment.TickCount64 < end; await Task.Delay(50, ctx.RequestAborted))
+            lock (Reading) if (Reading.Add(ip)) return new Release(ip);
+        return null;
+    }
+
+    sealed class Release(string? ip) : IDisposable
+    {
+        public void Dispose() { if (ip != null) lock (Reading) Reading.Remove(ip); }
+    }
 }
 
 /// <summary>When a transfer needs no question.</summary>
@@ -133,16 +195,22 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o =>
         {
-            o.Limits.MaxRequestBodySize = null;       // files can be any size
+            o.Limits.MaxRequestBodySize = Limits.SmallBody;   // more where it's needed: see Limits.BodyOf
+            o.Limits.MaxConcurrentConnections = Limits.Connections;
+            o.Limits.Http2.MaxStreamsPerConnection = Limits.StreamsPerConnection;
             o.Limits.MinRequestBodyDataRate = null;   // slow phones on bad Wi-Fi
-            o.Listen(Listen, QrShare.Port);
-            o.Listen(Listen, Port, l => l.UseHttps(h =>
+            o.Listen(Listen, QrShare.Port, l => l.Use(Limits.PerDevice));
+            o.Listen(Listen, Port, l =>
             {
-                h.ServerCertificate = id.Certificate;
-                // Newer LocalSend senders present a certificate, older ones don't.
-                h.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
-                h.ClientCertificateValidation = (_, _, _) => true;
-            }));
+                l.Use(Limits.PerDevice);
+                l.UseHttps(h =>
+                {
+                    h.ServerCertificate = id.Certificate;
+                    // Newer LocalSend senders present a certificate, older ones don't.
+                    h.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+                    h.ClientCertificateValidation = (_, _, _) => true;
+                });
+            });
         });
         var app = builder.Build();
         app.Use((ctx, next) =>
@@ -151,6 +219,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             if (ctx.Request.IsHttps || ctx.Request.Path.StartsWithSegments("/s") || ctx.Request.Path.StartsWithSegments("/u")) return next(ctx);
             ctx.Response.StatusCode = 404;
             return Task.CompletedTask;
+        });
+        app.Use(async (ctx, next) =>
+        {
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = Limits.BodyOf(ctx.Request);
+            try { await next(ctx); }
+            catch (BadHttpRequestException e) when (!ctx.Response.HasStarted) { ctx.Response.StatusCode = e.StatusCode; }
         });
         app.UseWebSockets();   // the mouse-and-keyboard link
 
@@ -191,7 +265,8 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
 
     async Task<IResult> Register(HttpContext ctx)
     {
-        var info = await JsonSerializer.DeserializeAsync<DeviceInfo>(ctx.Request.Body, Json.Options);
+        DeviceInfo? info = null;
+        try { info = (await Limits.ReadJson(ctx))?.Deserialize<DeviceInfo>(Json.Options); } catch (JsonException) { }
         if (info != null)
         {
             var ip = IPAddress.Parse(RemoteIp(ctx));
@@ -205,14 +280,11 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     async Task<IResult> Request(HttpContext ctx)
     {
         if (Proven(ctx) is not { } fingerprint) return Results.StatusCode(403);   // LocalSend Drop always shows its certificate
-        JsonElement body;
-        try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
-        catch { return Results.BadRequest(); }
+        if (await Limits.ReadJson(ctx) is not { } body) return Results.BadRequest();
         if (Quiet.Active) return Quiet.Refusal();
-        string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        var port = body.TryGetProperty("port", out var p) && p.TryGetInt32(out var n) ? n : 53317;
-        var note = Str("note");
-        FileRequested?.Invoke(new FileRequest(Str("alias") ?? "Someone", fingerprint, RemoteIp(ctx), port,
+        var port = body.TryGetProperty("port", out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var n) ? n : 53317;
+        var note = body.Str("note");
+        FileRequested?.Invoke(new FileRequest(body.Str("alias") ?? "Someone", fingerprint, RemoteIp(ctx), port,
             note is { Length: > 0 } ? note[..Math.Min(note.Length, 200)] : null));
         return Results.Ok();
     }
@@ -220,12 +292,9 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     async Task<IResult> Wave(HttpContext ctx)
     {
         if (Proven(ctx) is not { } fingerprint) return Results.StatusCode(403);
-        JsonElement body;
-        try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
-        catch { return Results.BadRequest(); }
+        if (await Limits.ReadJson(ctx) is not { } body) return Results.BadRequest();
         if (Quiet.Active) return Quiet.Refusal();
-        string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        var alias = Str("alias") ?? "Someone";
+        var alias = body.Str("alias") ?? "Someone";
         Waved?.Invoke(alias[..Math.Min(alias.Length, 60)], fingerprint);
         return Results.Ok();
     }
@@ -233,15 +302,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     async Task<IResult> ScreenOffer(HttpContext ctx)
     {
         if (Proven(ctx) is not { } fingerprint) return Results.StatusCode(403);
-        JsonElement body;
-        try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
-        catch { return Results.BadRequest(); }
+        if (await Limits.ReadJson(ctx) is not { } body) return Results.BadRequest();
         if (Quiet.Active) return Quiet.Refusal();
-        string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        var token = Str("token");
+        var token = body.Str("token");
         if (token is not { Length: > 16 }) return Results.BadRequest();
-        var port = body.TryGetProperty("port", out var p) && p.TryGetInt32(out var n) ? n : 53317;
-        var alias = Str("alias") ?? "Someone";
+        var port = body.TryGetProperty("port", out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var n) ? n : 53317;
+        var alias = body.Str("alias") ?? "Someone";
         ScreenOffered?.Invoke(new ScreenOffer(alias[..Math.Min(alias.Length, 60)], fingerprint, RemoteIp(ctx), port, token));
         return Results.Ok();
     }
@@ -254,33 +320,45 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     async Task<IResult> PrepareUpload(HttpContext ctx)
     {
         JsonElement body;
-        try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
-        catch { return Results.BadRequest(); }
+        using (var turn = await Limits.Turn(ctx, RemoteIp(ctx)))
+        {
+            if (turn == null) return Results.StatusCode(429);
+            if (await Limits.ReadJson(ctx) is not { } read) return Results.BadRequest();
+            body = read;
+        }
 
-        var alias = body.TryGetProperty("info", out var info) && info.TryGetProperty("alias", out var a) ? a.GetString() ?? "Someone" : "Someone";
+        var hasInfo = body.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object;
+        var alias = (hasInfo ? info.Str("alias") : null) ?? "Someone";
+        alias = alias[..Math.Min(alias.Length, 100)];
         // Only their certificate says who they are. Without one (older LocalSend) the claimed fingerprint
         // is a label, for a device already listed at that address; it's never trusted.
         var proven = Proven(ctx);
-        var claimed = info.ValueKind == JsonValueKind.Object && info.TryGetProperty("fingerprint", out var fp) ? fp.GetString() ?? "" : "";
+        var claimed = (hasInfo ? info.Str("fingerprint") : null) ?? "";
         var known = discovery.KnownAt(RemoteIp(ctx), proven ?? claimed)?.Fingerprint;
         var fingerprint = proven ?? known ?? "";
         var files = new List<IncomingFile>();
+        var ids = new HashSet<string>();
+        var thumbnails = 0;
         if (!body.TryGetProperty("files", out var filesEl) || filesEl.ValueKind != JsonValueKind.Object) return Results.BadRequest();
         foreach (var p in filesEl.EnumerateObject())
         {
             var f = p.Value;
+            if (f.ValueKind != JsonValueKind.Object || !ids.Add(p.Name)) return Results.BadRequest();
+            var thumbnail = f.Str("thumbnail") is { Length: <= Limits.Thumbnail } t && thumbnails++ < Limits.Thumbnails ? t : null;
             files.Add(new IncomingFile(
                 p.Name,
-                f.TryGetProperty("fileName", out var n) ? n.GetString() ?? "file" : "file",
-                f.TryGetProperty("size", out var s) && s.TryGetInt64(out var size) ? size : 0,
-                f.TryGetProperty("fileType", out var t) ? t.GetString() : null,
-                f.TryGetProperty("preview", out var pv) && pv.ValueKind == JsonValueKind.String ? pv.GetString() : null,
-                f.TryGetProperty("thumbnail", out var th) && th.ValueKind == JsonValueKind.String ? th.GetString() : null));
+                f.Str("fileName") ?? "file",
+                f.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var size) ? size : 0,
+                f.Str("fileType"),
+                f.Str("preview"),
+                thumbnail));
         }
+        // Only a message uses the preview.
+        if (files.Count > 1) files = [.. files.Select(f => f with { Preview = null })];
         if (files.Count == 0) return Results.BadRequest();
         // Files for a drag from a paired PC: only the PC we're expecting them from, proven by its certificate.
         string? kvmDrop = null, saveRoot = null;
-        if (info.ValueKind == JsonValueKind.Object && info.TryGetProperty("kvmDrop", out var kd) && kd.GetString() is { Length: > 0 } dropToken)
+        if (hasInfo && info.Str("kvmDrop") is { Length: > 0 } dropToken)
         {
             if (proven == null || KvmDrag.StagingFor(dropToken, fingerprint) is not { } root) return Results.StatusCode(403);
             (kvmDrop, saveRoot) = (dropToken, root);
@@ -289,6 +367,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         // A text message: show it, nothing to upload.
         if (files.Count == 1 && files[0].Preview != null && (files[0].FileType ?? "").StartsWith("text/"))
         {
+            if (files[0].Preview!.Length > Limits.Message) return Results.StatusCode(413);
             MessageReceived?.Invoke(alias, known ?? fingerprint, files[0].Preview!);
             return Results.NoContent();
         }
@@ -303,8 +382,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             Files = files,
             KvmDrop = kvmDrop,
             SaveRoot = saveRoot,
-            SenderCreature = info.ValueKind == JsonValueKind.Object && info.TryGetProperty("creature", out var cr)
-                && cr.ValueKind == JsonValueKind.String && cr.GetString() is { Length: 7 } hex && hex[0] == '#'
+            SenderCreature = hasInfo && info.Str("creature") is { Length: 7 } hex && hex[0] == '#'
                 ? ParseColor(hex) : null,
         };
         lock (_lock)

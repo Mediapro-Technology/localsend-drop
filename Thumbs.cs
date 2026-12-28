@@ -110,7 +110,9 @@ static class Thumbs
         try
         {
             var comma = uri.IndexOf(',');
-            return Image.FromStream(new MemoryStream(Convert.FromBase64String(uri[(comma + 1)..])));
+            // The size is read first: a small file can hold a huge picture.
+            using var image = Image.FromStream(new MemoryStream(Convert.FromBase64String(uri[(comma + 1)..])), false, validateImageData: false);
+            return image.Width <= 512 && image.Height <= 512 ? new Bitmap(image) : null;
         }
         catch { return null; }
     }

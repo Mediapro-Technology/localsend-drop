@@ -65,8 +65,8 @@ static class LsHttp
     /// Client that presents our certificate (receivers may require mTLS) and, for
     /// HTTPS peers, only talks to the certificate whose fingerprint the peer announced.
     /// </summary>
-    public static HttpClient Create(Identity id, string? expectedFingerprint, TimeSpan timeout) =>
-        new(Handler(id, expectedFingerprint)) { Timeout = timeout };
+    public static HttpClient Create(Identity id, string? expectedFingerprint, TimeSpan timeout, long maxAnswer = 1 << 20) =>
+        new(Handler(id, expectedFingerprint)) { Timeout = timeout, MaxResponseContentBufferSize = maxAnswer };
 
     public static SocketsHttpHandler Handler(Identity id, string? expectedFingerprint)
     {
@@ -260,7 +260,7 @@ static class Sender
         };
 
         // The receiver holds prepare-upload open until its user accepts.
-        using var client = LsHttp.Create(id, LsHttp.PinFor(target), Timeout.InfiniteTimeSpan);
+        using var client = LsHttp.Create(id, LsHttp.PinFor(target), Timeout.InfiniteTimeSpan, maxAnswer: Limits.TransferList);
         progress.Report(("Waiting for them to accept…", null));
 
         string? pin = null;
@@ -284,6 +284,7 @@ static class Sender
             case HttpStatusCode.Unauthorized: throw new SendFailed("Wrong PIN");
             case HttpStatusCode.Conflict: throw new SendFailed("They're busy with another transfer");
             case HttpStatusCode.TooManyRequests: throw new SendFailed("Too many PIN attempts");
+            case HttpStatusCode.RequestEntityTooLarge: throw new SendFailed("That's too many files for one go. Send fewer, or a zip");
             case HttpStatusCode.OK: break;
             default: throw new SendFailed($"Receiver error ({(int)resp.StatusCode})");
         }

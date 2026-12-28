@@ -152,13 +152,8 @@ static class Pairing
 
     static async Task<(string? alias, Edge? edge)> ReadBody(HttpContext ctx)
     {
-        try
-        {
-            var body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body);
-            string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            return (Str("alias"), Enum.TryParse<Edge>(Str("edge"), out var e) ? e : null);
-        }
-        catch { return (null, null); }
+        if (await Limits.ReadJson(ctx) is not { } body) return (null, null);
+        return (body.Str("alias"), Enum.TryParse<Edge>(body.Str("edge"), out var e) ? e : null);
     }
 
     public static async Task<IResult> HandlePair(HttpContext ctx, Identity id)
