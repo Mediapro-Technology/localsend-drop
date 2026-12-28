@@ -127,7 +127,7 @@ sealed class Discovery(Identity id) : IDisposable
         return joined;
     }
 
-    void OnDatagram(byte[] data, IPAddress from)
+    internal void OnDatagram(byte[] data, IPAddress from)
     {
         DeviceInfo? msg;
         try { msg = JsonSerializer.Deserialize<DeviceInfo>(data, Json.Options); }
@@ -190,6 +190,10 @@ sealed class Discovery(Identity id) : IDisposable
         foreach (var d in stale) _devices.TryRemove(d.Fingerprint, out _);
         if (stale.Count > 0) Changed?.Invoke();
     }
+
+    /// <summary>The listed device with this fingerprint, if it's the one at this address.</summary>
+    public Device? KnownAt(string ip, string fingerprint) =>
+        fingerprint.Length == 0 ? null : _devices.Values.FirstOrDefault(d => d.Ip == ip && string.Equals(d.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase));
 
     public void Upsert(DeviceInfo info, IPAddress ip)
     {

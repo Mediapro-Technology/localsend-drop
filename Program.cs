@@ -130,7 +130,7 @@ static class Program
             // Files for a drag you're doing yourself, from a paired PC: no question, no card.
             if (r.KvmDrop != null) return true;
             // We asked them for this file: take it without asking again.
-            if (FileRequests.Consume(r.SenderFingerprint))
+            if (ReceiveRules.AskedFor(r))
             {
                 card.BeginInvoke(() => card.Receiving(r));
                 return true;
@@ -155,14 +155,14 @@ static class Program
                 await Task.Delay(1500, ct);
             }
             else if (panel.Invoke(() => panel.Arrive(food))) await Task.Delay(900, ct);
-            var trusted = r.SenderFingerprint.Length > 0 && s.Trusted.Contains(r.SenderFingerprint);
-            if (s.ReceiveMode == "all" || (s.ReceiveMode == "known" && trusted))
+            var trusted = ReceiveRules.Trusted(s, r);
+            if (ReceiveRules.AutoAccept(s, r))
             {
                 card.BeginInvoke(() => card.Receiving(r));
                 return true;
             }
             var ok = await card.Invoke(() => card.Ask(r, ct));
-            if (ok && !trusted && r.SenderFingerprint.Length > 0)
+            if (ok && !trusted && ReceiveRules.MayRemember(r))
                 card.BeginInvoke(() => { s.Trusted.Add(r.SenderFingerprint); s.Save(); });
             return ok;
         };

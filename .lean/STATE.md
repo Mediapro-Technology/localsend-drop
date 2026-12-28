@@ -1,6 +1,6 @@
 # STATE — localsend-drop
-Focus: NONE · 7/7 done · all cards done — next: /lean:review, then /lean:grill the next phase
-Now: —
+Focus: All cards · 25/31 done · now: T-027, T-028, T-029, T-030, T-031, T-032
+Now: T-027 Stricter checks on incoming transfers; T-028 Stricter device discovery; T-029 Long text really arrives, and nothing is called delivered that was not; T-030 Local transfers ignore the Windows proxy; T-031 Requests have a size limit; T-032 Third-party notices ship with the app
 Ready: —
 Recent:
   - 2026-12-28 T-025 A check script opens every window at several scalings and saves pictures

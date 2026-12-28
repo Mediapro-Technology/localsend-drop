@@ -15,7 +15,7 @@ sealed class Identity
     public string Fingerprint { get; }
     public string Alias { get; set; }
 
-    Identity(X509Certificate2 cert, string alias)
+    internal Identity(X509Certificate2 cert, string alias)
     {
         Certificate = cert;
         Fingerprint = FingerprintOf(cert);

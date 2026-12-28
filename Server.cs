@@ -19,6 +19,8 @@ sealed class IncomingRequest
     public required string SenderAlias { get; init; }
     public required string SenderIp { get; init; }
     public required string SenderFingerprint { get; init; }
+    /// <summary>The fingerprint comes from the sender's own certificate, not just from what they say.</summary>
+    public bool SenderProven { get; init; }
     public required List<IncomingFile> Files { get; init; }
     /// <summary>The sender's little mouth colour, if they use one.</summary>
     public Color? SenderCreature { get; init; }
@@ -26,6 +28,21 @@ sealed class IncomingRequest
     /// <summary>Files for a drag from a paired PC (its token): saved to <see cref="SaveRoot"/>, replacing the placeholders.</summary>
     public string? KvmDrop { get; init; }
     public string? SaveRoot { get; init; }
+}
+
+/// <summary>When a transfer needs no question.</summary>
+static class ReceiveRules
+{
+    /// <summary>Someone the user accepted before.</summary>
+    public static bool Trusted(Settings s, IncomingRequest r) => MayRemember(r) && s.Trusted.Contains(r.SenderFingerprint);
+
+    public static bool AutoAccept(Settings s, IncomingRequest r) => s.ReceiveMode == "all" || (s.ReceiveMode == "known" && Trusted(s, r));
+
+    /// <summary>Accepting adds them to the ones accepted before.</summary>
+    public static bool MayRemember(IncomingRequest r) => r.SenderProven && r.SenderFingerprint.Length > 0;
+
+    /// <summary>A file we asked this device for.</summary>
+    public static bool AskedFor(IncomingRequest r) => MayRemember(r) && FileRequests.Consume(r.SenderFingerprint);
 }
 
 /// <summary>
@@ -39,6 +56,8 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     readonly object _lock = new();
 
     public int Port { get; private set; }
+    /// <summary>Tests listen on this PC only.</summary>
+    internal IPAddress Listen { get; init; } = IPAddress.Any;
     public string SaveDir => Settings.Current.SaveDir is { Length: > 0 } dir ? dir : Settings.DefaultSaveDir;
 
     /// <summary>Asks the user; true = accept. Called on a background thread.</summary>
@@ -116,8 +135,8 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         {
             o.Limits.MaxRequestBodySize = null;       // files can be any size
             o.Limits.MinRequestBodyDataRate = null;   // slow phones on bad Wi-Fi
-            o.Listen(IPAddress.Any, QrShare.Port);
-            o.Listen(IPAddress.Any, Port, l => l.UseHttps(h =>
+            o.Listen(Listen, QrShare.Port);
+            o.Listen(Listen, Port, l => l.UseHttps(h =>
             {
                 h.ServerCertificate = id.Certificate;
                 // Newer LocalSend senders present a certificate, older ones don't.
@@ -126,6 +145,13 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             }));
         });
         var app = builder.Build();
+        app.Use((ctx, next) =>
+        {
+            // The plain port is for QR pages in a phone's browser and nothing else.
+            if (ctx.Request.IsHttps || ctx.Request.Path.StartsWithSegments("/s") || ctx.Request.Path.StartsWithSegments("/u")) return next(ctx);
+            ctx.Response.StatusCode = 404;
+            return Task.CompletedTask;
+        });
         app.UseWebSockets();   // the mouse-and-keyboard link
 
         foreach (var v in new[] { "v1", "v2" })
@@ -160,6 +186,9 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
     }
 
+    /// <summary>The fingerprint of the certificate they connected with; null if they have none.</summary>
+    static string? Proven(HttpContext ctx) => ctx.Connection.ClientCertificate is { } cc ? Identity.FingerprintOf(cc) : null;
+
     async Task<IResult> Register(HttpContext ctx)
     {
         var info = await JsonSerializer.DeserializeAsync<DeviceInfo>(ctx.Request.Body, Json.Options);
@@ -171,13 +200,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     /// <summary>LocalSend Drop extension: "please send me a file".</summary>
     async Task<IResult> Request(HttpContext ctx)
     {
+        if (Proven(ctx) is not { } fingerprint) return Results.StatusCode(403);   // LocalSend Drop always shows its certificate
         JsonElement body;
         try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
         catch { return Results.BadRequest(); }
         if (Quiet.Active) return Quiet.Refusal();
         string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        var claimed = Str("fingerprint") ?? "";
-        var fingerprint = ctx.Connection.ClientCertificate is { } cc ? Identity.FingerprintOf(cc) : claimed;
         var port = body.TryGetProperty("port", out var p) && p.TryGetInt32(out var n) ? n : 53317;
         var note = Str("note");
         FileRequested?.Invoke(new FileRequest(Str("alias") ?? "Someone", fingerprint, RemoteIp(ctx), port,
@@ -187,12 +215,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
 
     async Task<IResult> Wave(HttpContext ctx)
     {
+        if (Proven(ctx) is not { } fingerprint) return Results.StatusCode(403);
         JsonElement body;
         try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
         catch { return Results.BadRequest(); }
         if (Quiet.Active) return Quiet.Refusal();
         string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        var fingerprint = ctx.Connection.ClientCertificate is { } cc ? Identity.FingerprintOf(cc) : Str("fingerprint") ?? "";
         var alias = Str("alias") ?? "Someone";
         Waved?.Invoke(alias[..Math.Min(alias.Length, 60)], fingerprint);
         return Results.Ok();
@@ -200,6 +228,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
 
     async Task<IResult> ScreenOffer(HttpContext ctx)
     {
+        if (Proven(ctx) is not { } fingerprint) return Results.StatusCode(403);
         JsonElement body;
         try { body = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body); }
         catch { return Results.BadRequest(); }
@@ -207,7 +236,6 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         string? Str(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var token = Str("token");
         if (token is not { Length: > 16 }) return Results.BadRequest();
-        var fingerprint = ctx.Connection.ClientCertificate is { } cc ? Identity.FingerprintOf(cc) : Str("fingerprint") ?? "";
         var port = body.TryGetProperty("port", out var p) && p.TryGetInt32(out var n) ? n : 53317;
         var alias = Str("alias") ?? "Someone";
         ScreenOffered?.Invoke(new ScreenOffer(alias[..Math.Min(alias.Length, 60)], fingerprint, RemoteIp(ctx), port, token));
@@ -226,9 +254,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         catch { return Results.BadRequest(); }
 
         var alias = body.TryGetProperty("info", out var info) && info.TryGetProperty("alias", out var a) ? a.GetString() ?? "Someone" : "Someone";
-        // Prefer the fingerprint proven by the TLS client certificate over the claimed one.
-        var fingerprint = ctx.Connection.ClientCertificate is { } cc ? Identity.FingerprintOf(cc)
-            : info.ValueKind == JsonValueKind.Object && info.TryGetProperty("fingerprint", out var fp) ? fp.GetString() ?? "" : "";
+        // Only their certificate says who they are. Without one (older LocalSend) the claimed fingerprint
+        // is a label, for a device already listed at that address; it's never trusted.
+        var proven = Proven(ctx);
+        var claimed = info.ValueKind == JsonValueKind.Object && info.TryGetProperty("fingerprint", out var fp) ? fp.GetString() ?? "" : "";
+        var known = discovery.KnownAt(RemoteIp(ctx), proven ?? claimed)?.Fingerprint;
+        var fingerprint = proven ?? known ?? "";
         var files = new List<IncomingFile>();
         if (!body.TryGetProperty("files", out var filesEl) || filesEl.ValueKind != JsonValueKind.Object) return Results.BadRequest();
         foreach (var p in filesEl.EnumerateObject())
@@ -247,14 +278,14 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         string? kvmDrop = null, saveRoot = null;
         if (info.ValueKind == JsonValueKind.Object && info.TryGetProperty("kvmDrop", out var kd) && kd.GetString() is { Length: > 0 } dropToken)
         {
-            if (ctx.Connection.ClientCertificate == null || KvmDrag.StagingFor(dropToken, fingerprint) is not { } root) return Results.StatusCode(403);
+            if (proven == null || KvmDrag.StagingFor(dropToken, fingerprint) is not { } root) return Results.StatusCode(403);
             (kvmDrop, saveRoot) = (dropToken, root);
         }
 
         // A text message: show it, nothing to upload.
         if (files.Count == 1 && files[0].Preview != null && (files[0].FileType ?? "").StartsWith("text/"))
         {
-            MessageReceived?.Invoke(alias, fingerprint, files[0].Preview!);
+            MessageReceived?.Invoke(alias, known ?? fingerprint, files[0].Preview!);
             return Results.NoContent();
         }
 
@@ -264,6 +295,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
             SenderAlias = alias,
             SenderIp = RemoteIp(ctx),
             SenderFingerprint = fingerprint,
+            SenderProven = proven != null,
             Files = files,
             KvmDrop = kvmDrop,
             SaveRoot = saveRoot,
