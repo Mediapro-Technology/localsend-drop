@@ -4,6 +4,12 @@
   "recent": [
     {
       "date": "2026-12-28",
+      "id": "T-025",
+      "title": "A check script opens every window at several scalings and saves pictures",
+      "notes": []
+    },
+    {
+      "date": "2026-12-28",
       "id": "T-026",
       "title": "Recording a hang can't freeze the app for good",
       "notes": []
@@ -56,11 +62,6 @@
       "date": "2026-11-21",
       "id": "T-016",
       "title": "Shortcut crossing no longer bounces straight back",
-      "notes": []
-    },
-    {
-      "date": "2026-11-20",
-      "id": "T-015",
       "notes": []
     }
   ],

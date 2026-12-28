@@ -1,13 +1,13 @@
 # STATE — localsend-drop
-Focus: NONE · 6/7 done · now: T-025
-Now: T-025 A check script opens every window at several scalings and saves pictures
+Focus: NONE · 7/7 done · all cards done — next: /lean:review, then /lean:grill the next phase
+Now: —
 Ready: —
 Recent:
+  - 2026-12-28 T-025 A check script opens every window at several scalings and saves pictures
   - 2026-12-28 T-026 Recording a hang can't freeze the app for good
   - 2026-12-28 T-024 Every window opens whole, at one scale, inside its screen
   - 2026-12-18 T-022 The app no longer freezes or dies silently
   - 2026-12-18 T-021 Every message in the conversation window shows a copy button @e188b86
-  - 2026-11-25 T-020 Devices find each other over a Public (office) Ethernet
 Last review: 4e0d91b
 Last security review: 94c03cd (2026-11-25)
 

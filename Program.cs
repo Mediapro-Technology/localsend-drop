@@ -14,7 +14,7 @@ static class Program
     {
         if (args.Contains("--list")) return ListDevices();
         if (args.Length == 2 && args[0] == "--snapshot") return Snapshot.Run(args[1]);
-        if (args.Length == 2 && args[0] == "--window-check") return WindowCheck.Run(args[1]);
+        if (args.Length is 2 or 3 && args[0] == "--window-check") return WindowCheck.Run(args[1], args.Length == 3 ? args[2] : "");
         if (args.Length >= 2 && args[0] == "--qr-serve") return Snapshot.QrServe(args[1..]);
         if (args.Length == 1 && args[0] == "--qr-inbox") return Snapshot.QrInbox();
         if (args.Length == 2 && args[0] == "--screen-test") return Snapshot.ScreenTest(args[1]);

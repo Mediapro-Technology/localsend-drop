@@ -34,6 +34,8 @@ Needs the .NET 9 SDK and the Windows SDK; rebuilding the right-click handler als
 
 Signing uses a self-made `CN=Mediapro Technology` certificate whose private key is kept outside the repo (`D:\Tools\LocalSendDrop-signing`). Back it up: a new key means every PC has to trust a new certificate.
 
+Before a release, `tests/window-check.ps1` opens every window at 100 to 300% scaling, checks that each one is whole and readable, and saves a picture of each. `-Real` does it on the real monitors at different scalings and at text size 225%, `-Live` with windows that stay open while the scaling changes; both put your Windows settings back. Look at the pictures.
+
 Diagnostics: `LocalSendDrop.exe --list` prints the devices it can see; `--send <path> <name>` sends without the UI.
 
 ## How it works
@@ -45,6 +47,8 @@ Diagnostics: `LocalSendDrop.exe --list` prints the devices it can see; `--send <
 | `Protocol.cs` | Sending: `prepare-upload`, then `upload` per file |
 | `Identity.cs` | Self-signed RSA certificate (its SHA-256 is the device fingerprint) and settings |
 | `DropPanel.cs`, `IncomingCard.cs`, `SettingsForm.cs`, `Theme.cs` | The UI |
+| `WindowFit.cs` | The size, scale and place of every window: whole, inside its screen, at any scaling. A new window derives from `ScaledForm` |
+| `WindowCheck.cs` | `--window-check <folder>`: opens every window, looks for faults and saves a picture of each |
 | `Packaging.cs` | Package detection, certificate trust, installing the MSIX (and moving a plain .exe into it) |
 | `Updater.cs` | Self-update from GitHub releases, verified against the asset's SHA-256 digest |
 | `Shell.cs` | Pipe that batches multi-file right-click selections; classic menu entry for a plain .exe |

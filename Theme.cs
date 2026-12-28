@@ -224,11 +224,11 @@ static class Ui
     /// <summary>A right-click menu drawn like Windows 11's (rounded, themed).</summary>
     public static ContextMenuStrip Menu()
     {
-        var menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false, Padding = new Padding(4) };
+        var menu = new AppMenu { Renderer = new MenuRenderer(), ShowImageMargin = false, Padding = new Padding(4) };
         menu.Opening += (_, _) =>
         {
             // The scale of the window it opens from; from the tray, that of the screen under the pointer.
-            SetFont(menu, Body(menu.SourceControl is { } from ? DpiOf(from) : ScreenInfo.At(Cursor.Position).Dpi));
+            menu.SetFont(Body(menu.SourceControl is { } from ? DpiOf(from) : ScreenInfo.UnderPointer.Dpi));
             menu.BackColor = Flyout;
             foreach (ToolStripItem i in menu.Items) { i.ForeColor = Text; i.Padding = new Padding(4, 6, 4, 6); }
         };
@@ -236,11 +236,37 @@ static class Ui
         return menu;
     }
 
-    static void SetFont(ToolStripDropDown menu, Font font)
+    /// <summary>A menu that keeps the font it's given: Windows Forms scales it once more when the menu opens on another scale.</summary>
+    sealed class AppMenu : ContextMenuStrip
     {
-        menu.Font = font;
-        foreach (ToolStripItem i in menu.Items)
-            if (i is ToolStripDropDownItem { HasDropDownItems: true } sub) SetFont(sub.DropDown, font);
+        Font? _font;
+        public override Font Font { get => _font ?? base.Font; set => base.Font = value; }
+
+        public void SetFont(Font font)
+        {
+            _font = font;
+            Give(this, font);
+        }
+
+        /// <summary>
+        /// A menu that opens on a monitor with another scale gets a new window, and Windows Forms then multiplies the font
+        /// of every item by the difference in scale. Ours is already the right one, so it is given again.
+        /// </summary>
+        protected override void RescaleConstantsForDpi(int deviceDpiOld, int deviceDpiNew)
+        {
+            base.RescaleConstantsForDpi(deviceDpiOld, deviceDpiNew);
+            if (_font != null) Give(this, _font);
+        }
+
+        static void Give(ToolStripDropDown menu, Font font)
+        {
+            menu.Font = font;
+            foreach (ToolStripItem i in menu.Items)
+            {
+                i.Font = font;
+                if (i is ToolStripDropDownItem { HasDropDownItems: true } sub) Give(sub.DropDown, font);
+            }
+        }
     }
 
     sealed class MenuRenderer : ToolStripRenderer

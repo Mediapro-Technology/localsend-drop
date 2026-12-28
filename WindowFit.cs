@@ -8,6 +8,11 @@ readonly record struct ScreenInfo(Rectangle Bounds, Rectangle Work, int Dpi)
     /// <summary>Tests and --window-check put a pretend screen here, so any size and scale can be tried on any PC.</summary>
     internal static Func<Point, ScreenInfo>? Pretend;
 
+    /// <summary>The screen the pointer is on: where a window or menu you asked for opens.</summary>
+    public static ScreenInfo UnderPointer => At(Pointer());
+    /// <summary>Where the pointer is; --window-check puts it elsewhere without moving yours.</summary>
+    internal static Func<Point> Pointer = () => Cursor.Position;
+
     /// <summary>The screen under (or nearest to) a point.</summary>
     public static ScreenInfo At(Point p) => Pretend?.Invoke(p) ?? Read(MonitorFromPoint(new POINT { X = p.X, Y = p.Y }, Nearest));
 
@@ -169,7 +174,7 @@ abstract class ScaledForm : ExactForm
     /// <summary>Places what's in it; the window already has its size and scale.</summary>
     protected virtual void LayOut() { }
     /// <summary>The screen it opens on.</summary>
-    protected virtual ScreenInfo HomeScreen => ScreenInfo.At(Cursor.Position);
+    protected virtual ScreenInfo HomeScreen => ScreenInfo.UnderPointer;
     /// <summary>Its usual place on a screen.</summary>
     protected virtual Point PlaceOn(ScreenInfo s, Size size) => WindowFit.Centre(size, s.Work);
     /// <summary>Space kept around it, in 96-dpi pixels.</summary>
