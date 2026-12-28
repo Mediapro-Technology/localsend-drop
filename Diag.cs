@@ -93,7 +93,8 @@ static class Diag
             {
                 ArgumentList = { "--dump", Environment.ProcessId.ToString(), path }, UseShellExecute = false, CreateNoWindow = true,
             })!;
-            if (!writer.WaitForExit(30_000)) { try { writer.Kill(); } catch { } return "nothing (writing it took too long)"; }
+            // Never ended halfway: this process's threads are stopped while it writes, and only the writer lets them go again.
+            if (!writer.WaitForExit(30_000)) return $"nothing yet ({path} is still being written)";
             return writer.ExitCode == 0 ? path : $"nothing (MiniDumpWriteDump error {writer.ExitCode})";
         }
         catch (Exception e) { return $"nothing ({e.Message})"; }
