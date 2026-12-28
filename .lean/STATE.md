@@ -1,13 +1,13 @@
 # STATE — localsend-drop
-Focus: All cards · 25/31 done · now: T-027, T-028, T-029, T-030, T-031, T-032
-Now: T-027 Stricter checks on incoming transfers; T-028 Stricter device discovery; T-029 Long text really arrives, and nothing is called delivered that was not; T-030 Local transfers ignore the Windows proxy; T-031 Requests have a size limit; T-032 Third-party notices ship with the app
+Focus: All cards · 30/31 done · now: T-032
+Now: T-032 Third-party notices ship with the app
 Ready: —
 Recent:
-  - 2026-12-28 T-025 A check script opens every window at several scalings and saves pictures
-  - 2026-12-28 T-026 Recording a hang can't freeze the app for good
-  - 2026-12-28 T-024 Every window opens whole, at one scale, inside its screen
-  - 2026-12-18 T-022 The app no longer freezes or dies silently
-  - 2026-12-18 T-021 Every message in the conversation window shows a copy button @e188b86
+  - 2026-12-28 T-031 Requests have a size limit @edb82e4
+  - 2026-12-28 T-030 Local transfers ignore the Windows proxy @2b7b390
+  - 2026-12-28 T-029 Long text really arrives, and nothing is called delivered that was not @29b2e82
+  - 2026-12-28 T-028 Stricter device discovery @b0f84e4
+  - 2026-12-28 T-027 Stricter checks on incoming transfers @1661e68
 Last review: 4e0d91b
 Last security review: 7f81c65 (2026-12-28)
 
