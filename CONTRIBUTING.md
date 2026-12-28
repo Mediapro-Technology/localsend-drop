@@ -2,6 +2,7 @@
 
 - **Bugs and ideas:** [open an issue](https://github.com/Mediapro-Technology/localsend-drop/issues). For a bug, add your Windows version, the app version and the steps. `%APPDATA%\LocalSendDrop\crash.log` helps if the app froze or crashed. Never attach files from the `hangs` folder: they hold the app's memory, including its keys.
 - **Code:** open an issue first for anything bigger than a small fix. Keep a pull request to one change, and run the tests: `dotnet test tests/LocalSendDrop.Tests`.
+- **Licence:** the project uses the [Apache License 2.0](LICENSE). Code you contribute is under the same licence.
 
 ## Build
 

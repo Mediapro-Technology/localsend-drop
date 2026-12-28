@@ -4,6 +4,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/Mediapro-Technology/localsend-drop?label=latest%20release&color=ff8100)](https://github.com/Mediapro-Technology/localsend-drop/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20and%2011-0f1011)
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache%202.0-0f1011)](LICENSE)
 
 ### [⬇ Download for Windows](https://github.com/Mediapro-Technology/localsend-drop/releases/latest/download/LocalSendDrop-Setup.exe)
 
@@ -105,3 +106,7 @@ Found a bug or missing something? [Open an issue](https://github.com/Mediapro-Te
 ## Credits
 
 LocalSend Drop speaks the [LocalSend protocol](https://github.com/localsend/protocol), created by the [LocalSend](https://github.com/localsend/localsend) project. Thank you to its authors: the phone, Mac and Linux side of this works because of them. QR codes are made with [QRCoder](https://github.com/Shane32/QRCoder).
+
+## Licence
+
+LocalSend Drop is open source under the [Apache License 2.0](LICENSE), the same licence as LocalSend. Copyright 2026 MediaPro Technologies.
