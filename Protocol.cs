@@ -173,6 +173,9 @@ static class FileRequests
 
 static class Sender
 {
+    /// <summary>LocalSend 1.19 shows longer text as a file, so that's how it's sent.</summary>
+    const int MaxMessageBytes = 16 * 1024;
+
     static readonly Dictionary<string, string> Mime = new(StringComparer.OrdinalIgnoreCase)
     {
         [".jpg"] = "image/jpeg", [".jpeg"] = "image/jpeg", [".png"] = "image/png", [".gif"] = "image/gif",
@@ -214,6 +217,8 @@ static class Sender
         var files = new Dictionary<string, object>();
         var byId = new Dictionary<string, SendItem>();
         var previews = 0;
+        // A short text goes inside the request and is shown as a message; anything else is uploaded.
+        var message = items.Count == 1 && items[0].Path == null && items[0].Size <= MaxMessageBytes;
         foreach (var item in items)
         {
             var fid = Guid.NewGuid().ToString("N");
@@ -230,7 +235,7 @@ static class Sender
                 size = item.Size,
                 fileType = isText ? "text/plain" : Mime.GetValueOrDefault(Path.GetExtension(item.Name), "application/octet-stream"),
                 sha256 = (string?)null,
-                preview = isText ? item.Text : null,
+                preview = message ? item.Text ?? "" : null,
                 thumbnail,
                 metadata = info == null ? null : new
                 {
@@ -270,7 +275,8 @@ static class Sender
 
         switch (resp.StatusCode)
         {
-            case HttpStatusCode.NoContent: return "Delivered";
+            case HttpStatusCode.NoContent when message: return "Delivered";
+            case HttpStatusCode.NoContent: throw new SendFailed(NothingTaken);
             case HttpStatusCode.Forbidden: throw new SendFailed("Declined");
             case HttpStatusCode.Unauthorized: throw new SendFailed("Wrong PIN");
             case HttpStatusCode.Conflict: throw new SendFailed("They're busy with another transfer");
@@ -283,9 +289,9 @@ static class Sender
         var sessionId = session.GetProperty("sessionId").GetString()!;
         var tokens = session.GetProperty("files").EnumerateObject()
             .Select(p => (fileId: p.Name, token: p.Value.GetString()!))
-            .Where(t => byId.ContainsKey(t.fileId) && byId[t.fileId].Path != null)
+            .Where(t => byId.ContainsKey(t.fileId))
             .ToList();
-        if (tokens.Count == 0) return "Delivered";
+        if (tokens.Count == 0) throw new SendFailed(NothingTaken);
 
         long total = tokens.Sum(t => byId[t.fileId].Size), done = 0;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -309,7 +315,9 @@ static class Sender
                     }, null, 5000, 5000);
                     try
                     {
-                        await using var fs = new FileStream(item.Path!, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, true);
+                        await using Stream fs = item.Path != null
+                            ? new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, true)
+                            : new MemoryStream(System.Text.Encoding.UTF8.GetBytes(item.Text ?? ""));
                         fs.Seek(offset, SeekOrigin.Begin);
                         var baseDone = done + offset;
                         var content = new StreamContent(new ProgressStream(fs, read =>
@@ -361,6 +369,8 @@ static class Sender
 
         return tokens.Count == 1 ? "Sent" : $"Sent {tokens.Count} files";
     }
+
+    const string NothingTaken = "They didn't take anything";
 
     /// <summary>
     /// How much of the file the receiver already has (LocalSend Drop only). Null when the
