@@ -112,6 +112,16 @@ public class SizeLimitTests
     }
 
     [Fact]
+    public void KeptMessages_HaveALimit_AndASpammerLosesTheirsFirst()
+    {
+        Notes.Add("COLLEAGUE", fromMe: false, "hello");
+        for (var i = 0; i < 25; i++) Notes.Add("SPAM" + i, fromMe: false, new string('s', 1_000_000));
+        Notes.Add("COLLEAGUE", fromMe: false, "are you there?");
+        Assert.Equal(["hello", "are you there?"], Notes.For("COLLEAGUE").Select(n => n.Text));
+        Assert.True(Enumerable.Range(0, 25).Sum(i => Notes.For("SPAM" + i).Sum(n => n.Text.Length)) <= 20_000_000);
+    }
+
+    [Fact]
     public void AHugePicture_IsNotOpened()
     {
         static string Uri(int side)

@@ -230,7 +230,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
 
         foreach (var v in new[] { "v1", "v2" })
         {
-            app.MapGet($"/api/localsend/{v}/info", () => Results.Json(discovery.OurInfo(), Json.Options));
+            app.MapGet($"/api/localsend/{v}/info", () =>
+            {
+                var ours = discovery.OurInfo();
+                ours.LongMessages = true;
+                return Results.Json(ours, Json.Options);
+            });
             app.MapPost($"/api/localsend/{v}/register", (Func<HttpContext, Task<IResult>>)(ctx => Register(ctx)));
         }
         app.MapPost("/api/localsend/v2/prepare-upload", (Func<HttpContext, Task<IResult>>)(ctx => PrepareUpload(ctx)));
@@ -322,7 +327,7 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
         JsonElement body;
         using (var turn = await Limits.Turn(ctx, RemoteIp(ctx)))
         {
-            if (turn == null) return Results.StatusCode(429);
+            if (turn == null) return Results.StatusCode(409);
             if (await Limits.ReadJson(ctx) is not { } read) return Results.BadRequest();
             body = read;
         }

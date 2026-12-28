@@ -44,7 +44,7 @@ if ($RebuildDll -or -not (Test-Path "$bin\LocalSendDropShell.dll")) {
 
 # 2. Package contents
 if (-not (Test-Path "$dist\LocalSendDrop.exe")) { throw "Publish first: dotnet publish -c Release -o dist" }
-Copy-Item "$dist\LocalSendDrop.exe", "$bin\LocalSendDropShell.dll" $stage
+Copy-Item "$dist\LocalSendDrop.exe", "$bin\LocalSendDropShell.dll", "$root\LICENSE", "$root\THIRD-PARTY-NOTICES.txt" $stage
 (Get-Content "$shell\AppxManifest.xml" -Raw).Replace('$VERSION$', $Version) | Set-Content "$stage\AppxManifest.xml" -Encoding utf8
 Copy-Item "$shell\Assets\*.png" "$stage\Assets\"
 $out = & $makeappx pack /o /d $stage /p "$dist\LocalSendDrop.msix" 2>&1

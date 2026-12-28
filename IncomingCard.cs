@@ -419,9 +419,18 @@ sealed class IncomingCard : ScaledForm
         }
         _title = $"Message from {alias}";
         _copyText = text;
-        Arrange("Reply", "Copy");
-        _onPrimary = () => { Hide(); Reply?.Invoke(fingerprint, alias); };
-        _onSecondary = () => { Clipboard.SetText(text); Hide(); };
+        void Copy() { Clipboard.SetText(text); Hide(); }
+        if (fingerprint.Length > 0)
+        {
+            Arrange("Reply", "Copy");
+            _onPrimary = () => { Hide(); Reply?.Invoke(fingerprint, alias); };
+            _onSecondary = Copy;
+        }
+        else
+        {
+            Arrange("Copy", null);   // an older LocalSend that isn't in the list yet: nobody to reply to
+            _onPrimary = Copy;
+        }
         if (Settings.Current.Sound) System.Media.SystemSounds.Asterisk.Play();
     }
 

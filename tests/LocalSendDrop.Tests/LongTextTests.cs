@@ -17,7 +17,7 @@ public class LongTextTests
     static Task<string> Send(FakeReceiver to, params SendItem[] items) =>
         Sender.SendAsync(Net.Someone("me"), 1, to.Device(), [.. items], () => null, new Progress<(string, double?)>(), default);
 
-    static JsonElement File(FakeReceiver r) => JsonDocument.Parse(r.Calls[0].Body).RootElement.GetProperty("files").EnumerateObject().First().Value;
+    static JsonElement File(FakeReceiver r) => JsonDocument.Parse(r.Calls.First(c => c.Path.EndsWith("prepare-upload")).Body).RootElement.GetProperty("files").EnumerateObject().First().Value;
 
     [Theory, InlineData(20_000), InlineData(100)]
     public async Task ReceiverWantsTheText_ItIsUploaded(int length)
@@ -50,8 +50,9 @@ public class LongTextTests
         await Assert.ThrowsAsync<SendFailed>(() => Send(r, new SendItem("message.txt", null, new string('a', 20_000))));
     }
 
-    [Fact]
-    public async Task BetweenTwoDrops_LongTextArrivesAsAFile()
+    /// <summary>Another LocalSend Drop shows long text as a message; only what's too long even for that becomes a file.</summary>
+    [Theory, InlineData(50_000, true), InlineData(1_500_000, false)]
+    public async Task BetweenTwoDrops_LongTextArrives(int length, bool message)
     {
         var dir = Directory.CreateTempSubdirectory("lsdrop-text-").FullName;
         var before = Settings.Current.SaveDir;
@@ -63,10 +64,12 @@ public class LongTextTests
             await using var _ = server;
             using var __ = d;
             server.AskAccept = (_, _) => Task.FromResult(true);
-            var text = new string('b', 50_000);
+            string? shown = null;
+            server.MessageReceived += (_, _, t) => shown = t;
+            var text = new string('b', length);
             var to = new Device { Fingerprint = them.Fingerprint, Alias = "them", Ip = "127.0.0.1", Port = server.Port };
-            Assert.Equal("Sent", await Sender.SendAsync(Net.Someone("me"), 1, to, [new SendItem("message.txt", null, text)], () => null, new Progress<(string, double?)>(), default));
-            Assert.Equal(text, System.IO.File.ReadAllText(Path.Combine(dir, "message.txt")));
+            Assert.Equal(message ? "Delivered" : "Sent", await Sender.SendAsync(Net.Someone("me"), 1, to, [new SendItem("message.txt", null, text)], () => null, new Progress<(string, double?)>(), default));
+            Assert.Equal(text, message ? shown : System.IO.File.ReadAllText(Path.Combine(dir, "message.txt")));
         }
         finally { Settings.Current.SaveDir = before; Directory.Delete(dir, true); }
     }

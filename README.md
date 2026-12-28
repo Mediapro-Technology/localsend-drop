@@ -109,4 +109,4 @@ LocalSend Drop speaks the [LocalSend protocol](https://github.com/localsend/prot
 
 ## Licence
 
-LocalSend Drop is open source under the [Apache License 2.0](LICENSE), the same licence as LocalSend. Copyright 2026 MediaPro Technologies.
+LocalSend Drop is open source under the [Apache License 2.0](LICENSE), the same licence as LocalSend. Copyright 2026 MediaPro Technologies. The licences of the parts it includes (.NET, QRCoder) are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

@@ -27,6 +27,9 @@ sealed class DeviceInfo
     /// <summary>LocalSend Drop: these files are for a drag to a paired PC (its token); they go to its staging folder.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? KvmDrop { get; set; }
+    /// <summary>LocalSend Drop, in /info: a message may be as long as <see cref="Limits.Message"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LongMessages { get; set; }
 }
 
 sealed class Device
@@ -221,7 +224,8 @@ static class Sender
         var byId = new Dictionary<string, SendItem>();
         var previews = 0;
         // A short text goes inside the request and is shown as a message; anything else is uploaded.
-        var message = items.Count == 1 && items[0].Path == null && items[0].Size <= MaxMessageBytes;
+        var message = items.Count == 1 && items[0].Path == null &&
+            (items[0].Size <= MaxMessageBytes || items[0].Size <= Limits.Message && await TakesLongMessages(id, target, ct));
         foreach (var item in items)
         {
             var fid = Guid.NewGuid().ToString("N");
@@ -372,6 +376,16 @@ static class Sender
         }
 
         return tokens.Count == 1 ? "Sent" : $"Sent {tokens.Count} files";
+    }
+
+    static async Task<bool> TakesLongMessages(Identity id, Device target, CancellationToken ct)
+    {
+        try
+        {
+            using var c = LsHttp.Create(id, LsHttp.PinFor(target), TimeSpan.FromSeconds(5));
+            return (await c.GetFromJsonAsync<DeviceInfo>(target.BaseUrl + "/info", Json.Options, ct))?.LongMessages == true;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException or OperationCanceledException or JsonException or NotSupportedException) { return false; }
     }
 
     const string NothingTaken = "They didn't take anything";
