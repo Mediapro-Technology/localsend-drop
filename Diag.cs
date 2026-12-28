@@ -76,21 +76,46 @@ static class Diag
         thread.Start();
     }
 
-    /// <summary>Writes a memory dump of this process into <paramref name="dir"/>, keeping the newest 3. The path, or why not.</summary>
-    internal static string DumpHang(string dir)
+    /// <summary>
+    /// Has a memory dump of this process written into <paramref name="dir"/>, keeping the newest 3. The path, or why not.
+    /// A second copy of the app writes it: writing one stops every other thread of the process it's of, and when one of
+    /// those holds a Windows lock, a process that dumps itself never runs again. A short stall would become a freeze for good.
+    /// </summary>
+    /// <param name="exe">The app, unless this process isn't it (tests).</param>
+    internal static string DumpHang(string dir, string? exe = null)
     {
         try
         {
             Directory.CreateDirectory(dir);
             foreach (var old in new DirectoryInfo(dir).GetFiles("*.dmp").OrderByDescending(f => f.LastWriteTimeUtc).Skip(2)) old.Delete();   // the new one makes 3
             var path = Path.Combine(dir, $"hang-{DateTime.Now:yyyyMMdd-HHmmss}.dmp");
-            using var file = File.Create(path);
-            using var p = Process.GetCurrentProcess();
-            // MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory: small, keeps every thread's stack.
-            var ok = MiniDumpWriteDump(p.Handle, (uint)p.Id, file.SafeFileHandle.DangerousGetHandle(), 0x1000 | 0x40, 0, 0, 0);
-            return ok ? path : $"nothing (MiniDumpWriteDump error {Marshal.GetLastWin32Error()})";
+            using var writer = Process.Start(new ProcessStartInfo(exe ?? Environment.ProcessPath!)
+            {
+                ArgumentList = { "--dump", Environment.ProcessId.ToString(), path }, UseShellExecute = false, CreateNoWindow = true,
+            })!;
+            if (!writer.WaitForExit(30_000)) { try { writer.Kill(); } catch { } return "nothing (writing it took too long)"; }
+            return writer.ExitCode == 0 ? path : $"nothing (MiniDumpWriteDump error {writer.ExitCode})";
         }
         catch (Exception e) { return $"nothing ({e.Message})"; }
+    }
+
+    /// <summary>`--dump &lt;process&gt; &lt;file&gt;`: the second copy's side of <see cref="DumpHang"/>. 0, or the Windows error.</summary>
+    internal static int WriteDump(string pid, string path)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(int.Parse(pid));
+            int error;
+            using (var file = File.Create(path))
+            {
+                // MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory: small, keeps every thread's stack.
+                if (MiniDumpWriteDump(p.Handle, (uint)p.Id, file.SafeFileHandle.DangerousGetHandle(), 0x1000 | 0x40, 0, 0, 0)) return 0;
+                error = Marshal.GetLastWin32Error();
+            }
+            File.Delete(path);
+            return error == 0 ? 1 : error;
+        }
+        catch { return 1; }
     }
 
     [DllImport("dbghelp.dll", SetLastError = true)]

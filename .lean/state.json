@@ -4,6 +4,12 @@
   "recent": [
     {
       "date": "2026-12-28",
+      "id": "T-026",
+      "title": "Recording a hang can't freeze the app for good",
+      "notes": []
+    },
+    {
+      "date": "2026-12-28",
       "id": "T-024",
       "title": "Every window opens whole, at one scale, inside its screen",
       "notes": []
@@ -55,11 +61,6 @@
     {
       "date": "2026-11-20",
       "id": "T-015",
-      "notes": []
-    },
-    {
-      "date": "2026-11-20",
-      "id": "T-014",
       "notes": []
     }
   ],

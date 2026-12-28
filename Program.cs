@@ -22,6 +22,7 @@ static class Program
         if (args.Length >= 1 && args[0] == "--kvm-hooktest") return InputTest.HookTest(args.Length > 1 && int.TryParse(args[1], out var s) ? s : 10);
         if (args.Length == 1 && args[0] == "--kvm-injecttest") return InputTest.InjectTest();
         if (args.Length == 1 && args[0] == "--kvm-loopback") return KvmTest.Loopback();
+        if (args.Length == 3 && args[0] == "--dump") return Diag.WriteDump(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--input-helper") return AdminHelper.RunHelper();
         if (args.Length == 1 && args[0] == "--kvm-helpertest") return HelperTest.Run();
         if (args.Length == 1 && args[0] == "--kvm-dragtest") return DragTest.Run();
