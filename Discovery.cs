@@ -132,17 +132,37 @@ sealed class Discovery(Identity id) : IDisposable
         DeviceInfo? msg;
         try { msg = JsonSerializer.Deserialize<DeviceInfo>(data, Json.Options); }
         catch { return; }
-        if (msg == null || string.IsNullOrEmpty(msg.Fingerprint) || msg.Fingerprint == id.Fingerprint) return;
+        if (msg == null || string.IsNullOrEmpty(msg.Fingerprint) || IsUs(msg)) return;
 
-        if (msg.Announce == false)
+        Check(msg, from);
+    }
+
+    const int MaxDevices = 1000, MaxChecks = 256, MaxChecksPerIp = 8;
+    readonly HashSet<(string Ip, int Port, string Key)> _checking = [];
+    readonly SemaphoreSlim _checks = new(32);
+
+    /// <summary>
+    /// Someone says a device is there. Answers with a register request and lists the device only if that
+    /// succeeds, so everything shown is reachable and, over HTTPS, holds the certificate it's listed by.
+    /// </summary>
+    public void Check(DeviceInfo msg, IPAddress from)
+    {
+        if (!Usable(msg) || IsUs(msg)) return;
+        var ip = Plain(from);
+        var check = (ip.ToString(), msg.Port, Key(msg));
+        lock (_checking)
+            if (_checking.Count >= MaxChecks || _checking.Count(c => c.Ip == check.Item1) >= MaxChecksPerIp || !_checking.Add(check)) return;
+        _ = Task.Run(async () =>
         {
-            // Legacy fallback answer to our announcement: trust it as-is.
-            Upsert(msg, from);
-            return;
-        }
-        // Answer with a register request; list the device only if that succeeds,
-        // so everything shown is actually reachable.
-        _ = Task.Run(() => RegisterWithAsync(msg, from));
+            try
+            {
+                await _checks.WaitAsync(_stop.Token);
+                try { await RegisterWithAsync(msg, ip); }
+                finally { _checks.Release(); }
+            }
+            catch (OperationCanceledException) { }
+            finally { lock (_checking) _checking.Remove(check); }
+        });
     }
 
     async Task RegisterWithAsync(DeviceInfo msg, IPAddress ip)
@@ -152,10 +172,57 @@ sealed class Discovery(Identity id) : IDisposable
         {
             using var client = LsHttp.Create(id, LsHttp.PinFor(d), TimeSpan.FromSeconds(5));
             var resp = await client.PostAsJsonAsync(d.BaseUrl + "/register", OurInfo(), Json.Options, _stop.Token);
-            if (resp.IsSuccessStatusCode) Upsert(msg, ip);
+            if (!resp.IsSuccessStatusCode) return;
+            // What the device says about itself beats what was said about it.
+            var answer = await ReadInfo(resp);
+            if (answer is { Fingerprint.Length: > 0 } && !Same(answer.Fingerprint, msg.Fingerprint)) return;
+            var info = new DeviceInfo
+            {
+                Alias = answer is { Alias.Length: > 0 } ? answer.Alias : msg.Alias,
+                DeviceModel = answer?.DeviceModel ?? msg.DeviceModel, DeviceType = answer?.DeviceType ?? msg.DeviceType,
+                Fingerprint = msg.Fingerprint, Port = msg.Port, Protocol = msg.Protocol,
+            };
+            // It only moves when it's gone from where it was.
+            if (_devices.TryGetValue(Key(msg), out var known) && known.Root != d.Root && await AnswersAsync(known))
+            {
+                known.LastSeen = DateTime.UtcNow;
+                return;
+            }
+            Upsert(info, ip);
         }
         catch { /* unreachable or wrong certificate: ignore */ }
     }
+
+    /// <summary>The device still answers at the address it's listed at.</summary>
+    async Task<bool> AnswersAsync(Device d)
+    {
+        try
+        {
+            using var client = LsHttp.Create(id, LsHttp.PinFor(d), TimeSpan.FromSeconds(3));
+            var resp = await client.GetAsync(d.BaseUrl + "/info", _stop.Token);
+            return resp.IsSuccessStatusCode && (d.Protocol == "https" || await ReadInfo(resp) is { } i && Same(Key("http", i.Fingerprint), d.Fingerprint));
+        }
+        catch { return false; }
+    }
+
+    async Task<DeviceInfo?> ReadInfo(HttpResponseMessage resp)
+    {
+        try { return await resp.Content.ReadFromJsonAsync<DeviceInfo>(Json.Options, _stop.Token); }
+        catch (JsonException) { return null; }
+    }
+
+    static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    static IPAddress Plain(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+    bool IsUs(DeviceInfo i) => Same(i.Fingerprint, id.Fingerprint);
+    static bool Usable(DeviceInfo i) => i.Protocol is "http" or "https" && i.Port is > 0 and <= 65535 && i.Fingerprint is { Length: > 0 and <= 128 };
+
+    /// <summary>
+    /// What a device is listed by. Without encryption nothing proves its fingerprint, so it's a device of its
+    /// own: it can't take the place of an encrypted one, or its nickname, notes or trust.
+    /// </summary>
+    static string Key(string protocol, string fingerprint) => protocol == "https" ? fingerprint.ToUpperInvariant() : "http:" + fingerprint;
+    static string Key(DeviceInfo i) => Key(i.Protocol, i.Fingerprint);
+    static string? Short(string? s) => s is { Length: > 100 } ? s[..100] : s;
 
     /// <summary>Asks every LocalSend device on the network to report in.</summary>
     public async Task AnnounceAsync()
@@ -193,16 +260,20 @@ sealed class Discovery(Identity id) : IDisposable
 
     /// <summary>The listed device with this fingerprint, if it's the one at this address.</summary>
     public Device? KnownAt(string ip, string fingerprint) =>
-        fingerprint.Length == 0 ? null : _devices.Values.FirstOrDefault(d => d.Ip == ip && string.Equals(d.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase));
+        fingerprint.Length == 0 ? null : new[] { Key("https", fingerprint), Key("http", fingerprint) }
+            .Select(k => _devices.GetValueOrDefault(k)).FirstOrDefault(d => d?.Ip == ip);
 
+    /// <summary>Lists a device that showed it's there: see <see cref="Check"/>, or its own certificate.</summary>
     public void Upsert(DeviceInfo info, IPAddress ip)
     {
-        if (info.Fingerprint == id.Fingerprint) return;
-        var d = _devices.GetOrAdd(info.Fingerprint, fp => new Device { Fingerprint = fp });
-        d.Alias = info.Alias;
-        d.DeviceModel = info.DeviceModel;
-        d.DeviceType = info.DeviceType;
-        d.Ip = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        if (!Usable(info) || IsUs(info)) return;
+        var key = Key(info);
+        if (_devices.Count >= MaxDevices && !_devices.ContainsKey(key)) return;
+        var d = _devices.GetOrAdd(key, fp => new Device { Fingerprint = fp });
+        d.Alias = Short(info.Alias) ?? "";
+        d.DeviceModel = Short(info.DeviceModel);
+        d.DeviceType = Short(info.DeviceType);
+        d.Ip = Plain(ip).ToString();
         d.Port = info.Port;
         d.Protocol = info.Protocol;
         d.LastSeen = DateTime.UtcNow;

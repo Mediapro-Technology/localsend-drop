@@ -192,8 +192,12 @@ sealed class Server(Identity id, Discovery discovery) : IAsyncDisposable
     async Task<IResult> Register(HttpContext ctx)
     {
         var info = await JsonSerializer.DeserializeAsync<DeviceInfo>(ctx.Request.Body, Json.Options);
-        if (info != null && !string.IsNullOrEmpty(info.Fingerprint))
-            discovery.Upsert(info, IPAddress.Parse(RemoteIp(ctx)));
+        if (info != null)
+        {
+            var ip = IPAddress.Parse(RemoteIp(ctx));
+            if (info.Protocol == "https" && string.Equals(Proven(ctx), info.Fingerprint, StringComparison.OrdinalIgnoreCase)) discovery.Upsert(info, ip);
+            else discovery.Check(info, ip);
+        }
         return Results.Json(discovery.OurInfo(), Json.Options);
     }
 
